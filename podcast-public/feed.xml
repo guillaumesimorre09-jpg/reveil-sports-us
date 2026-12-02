@@ -1,0 +1,30 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0">
+  <channel>
+    <title>Le Réveil Sports US</title>
+    <link>https://guillaumesimorre09-jpg.github.io/reveil-sports-us/</link>
+    <description>Journal sportif quotidien en français : NHL, NFL, NBA, MLB, Canadiens de Montréal, Buffalo Bills, Cincinnati Bengals, San Antonio Spurs, Remparts de Québec, Lions de Trois-Rivières et Rocket de Laval. Narration par une voix de synthèse.</description>
+    <language>fr-fr</language>
+    <lastBuildDate>Wed, 02 Dec 2026 22:07:35 GMT</lastBuildDate>
+    <atom:link href="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/feed.xml" rel="self" type="application/rss+xml" />
+    <itunes:author>Le Réveil Sports US</itunes:author>
+    <itunes:explicit>false</itunes:explicit>
+    <itunes:image href="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/cover.jpg" />
+    <itunes:category text="Sports" />
+    <itunes:block>yes</itunes:block>
+    <image>
+      <url>https://guillaumesimorre09-jpg.github.io/reveil-sports-us/cover.jpg</url>
+      <title>Le Réveil Sports US</title>
+      <link>https://guillaumesimorre09-jpg.github.io/reveil-sports-us/</link>
+    </image>
+    <item>
+      <title>Le Réveil Sports US — 02/12/2026</title>
+      <description>Le journal des sports nord-américains du jour.</description>
+      <pubDate>Wed, 02 Dec 2026 21:56:20 +0000</pubDate>
+      <guid isPermaLink="false">reveil-sports-us-2026-12-02</guid>
+      <enclosure url="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/episodes/2026-12-02.mp3" length="1771820" type="audio/mpeg" />
+      <itunes:duration>148</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
+  </channel>
+</rss>
