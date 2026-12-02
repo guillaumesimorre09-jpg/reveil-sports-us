@@ -1,0 +1,39 @@
+name: Test voix podcast
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-voix:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installer Piper et FFmpeg
+        run: |
+          pip install piper-tts
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Telecharger la voix francaise
+        run: |
+          python -m piper.download_voices fr_FR-siwis-medium
+
+      - name: Creer le podcast de demonstration
+        run: |
+          python -m piper -m fr_FR-siwis-medium -f test.wav -- "Bonjour à toutes et à tous ! Bienvenue dans Le Réveil Sports US. Chaque matin, retrouvez les résultats de la nuit en hockey, football américain, basketball et baseball. Nous suivrons particulièrement les Canadiens de Montréal, les Bills de Buffalo, les Bengals de Cincinnati et les Spurs de San Antonio. Sans oublier les Remparts de Québec, les Lions de Trois-Rivières et le Rocket de Laval. Bonne écoute et à très bientôt !"
+          ffmpeg -y -i test.wav -b:a 64k test.mp3
+
+      - name: Enregistrer le fichier audio
+        uses: actions/upload-artifact@v4
+        with:
+          name: Test-podcast
+          path: test.mp3
+          retention-days: 7
