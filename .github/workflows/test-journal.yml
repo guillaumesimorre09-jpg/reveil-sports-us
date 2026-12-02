@@ -1,0 +1,263 @@
+name: Test journal sportif
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  journal:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installer les outils
+        run: pip install requests "google-genai>=2.25.0"
+
+      - name: Rediger le journal sportif
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python <<'PY'
+          import json
+          import requests
+          import unicodedata
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          from google import genai
+
+          now = datetime.now(ZoneInfo("America/New_York"))
+          today = now.date()
+          yesterday = today - timedelta(days=1)
+
+          ligues = {
+              "NHL": "hockey/nhl",
+              "NFL": "football/nfl",
+              "NBA": "basketball/nba",
+              "MLB": "baseball/mlb"
+          }
+
+          donnees = {}
+
+          def get_json(url, params=None):
+              r = requests.get(url, params=params, timeout=40)
+              r.raise_for_status()
+              return r.json()
+
+          def normalize(text):
+              return unicodedata.normalize(
+                  "NFKD", text
+              ).encode("ascii", "ignore").decode().lower()
+
+          for ligue, chemin in ligues.items():
+              print("Recuperation :", ligue)
+              base = "https://site.api.espn.com/apis/site/v2/sports/"
+              base += chemin
+
+              resultats = []
+              prochains = []
+              erreurs = []
+
+              for jour in [yesterday, today, today + timedelta(days=1)]:
+                  try:
+                      data = get_json(
+                          base + "/scoreboard",
+                          {"dates": jour.strftime("%Y%m%d"),
+                           "limit": 100}
+                      )
+
+                      for event in data["events"]:
+                          status = event["status"]["type"]
+                          match = event["competitions"][0]
+
+                          info = {
+                              "match": event["name"],
+                              "date_utc": event["date"],
+                              "statut": status["description"],
+                              "equipes": [
+                                  {
+                                      "nom": c["team"]["displayName"],
+                                      "score": c.get("score"),
+                                      "bilan": c.get("records", [])
+                                  }
+                                  for c in match["competitors"]
+                              ],
+                              "performances": match.get("leaders", [])
+                          }
+
+                          if jour == yesterday and status.get("completed"):
+                              resultats.append(info)
+                          elif not status.get("completed"):
+                              prochains.append(info)
+
+                  except Exception as e:
+                      erreurs.append(str(jour) + ": " + str(e))
+
+              actualites = []
+
+              try:
+                  news = get_json(base + "/news", {"limit": 30})
+                  actualites = [
+                      {
+                          "titre": a.get("headline"),
+                          "resume": a.get("description"),
+                          "date": a.get("published"),
+                          "lien": a.get("links", {}).get(
+                              "web", {}
+                          ).get("href")
+                      }
+                      for a in news.get("articles", [])
+                  ]
+              except Exception as e:
+                  erreurs.append("Actualites : " + str(e))
+
+              donnees[ligue] = {
+                  "resultats": resultats,
+                  "prochains_matchs": prochains,
+                  "actualites": actualites,
+                  "erreurs": erreurs
+              }
+
+          hockey = [
+              ("Rocket de Laval", "ahl",
+               "ccb91f29d6744675", "laval"),
+              ("Lions de Trois-Rivieres", "echl",
+               "2c2b89ea7345cae8", "trois-rivieres"),
+              ("Remparts de Quebec", "lhjmq",
+               "f322673b6bcae299", "quebec")
+          ]
+
+          for equipe, code, cle, recherche in hockey:
+              print("Recuperation :", equipe)
+
+              try:
+                  data = get_json(
+                      "https://lscluster.hockeytech.com/feed/index.php",
+                      {
+                          "feed": "modulekit",
+                          "view": "scorebar",
+                          "key": cle,
+                          "client_code": code,
+                          "numberofdaysback": 2,
+                          "numberofdaysahead": 3,
+                          "lang": "en",
+                          "fmt": "json"
+                      }
+                  )
+
+                  matchs = data["SiteKit"]["Scorebar"]
+
+                  selection = [
+                      match for match in matchs
+                      if recherche in normalize(
+                          json.dumps(match, ensure_ascii=False)
+                      )
+                  ]
+
+                  donnees[equipe] = {
+                      "matchs": selection
+                  }
+
+              except Exception as e:
+                  donnees[equipe] = {"erreur": str(e)}
+
+          with open("donnees.json", "w", encoding="utf-8") as f:
+              json.dump(donnees, f, ensure_ascii=False, indent=2)
+
+          date_fr = datetime.now(
+              ZoneInfo("Europe/Paris")
+          ).strftime("%d/%m/%Y")
+
+          prompt = f"""
+          Tu es le chroniqueur sportif du podcast
+          Le Reveil Sports US.
+
+          Date du journal : {date_fr}.
+          Jour des resultats nord-americains : {yesterday}.
+
+          Redige un journal audio en francais,
+          naturel, vivant et professionnel.
+          Une seule voix.
+          Duree maximale de dix minutes.
+          Ne depasse pas 1100 mots.
+
+          Utilise exclusivement les donnees fournies.
+
+          Donne tous les resultats definitifs de la veille :
+          NHL, NFL, NBA et MLB.
+
+          Suis particulierement :
+          - Canadiens de Montreal
+          - Buffalo Bills
+          - Cincinnati Bengals
+          - San Antonio Spurs
+          - Victor Wembanyama
+
+          Consacre aussi une rubrique aux :
+          - Remparts de Quebec
+          - Lions de Trois-Rivieres
+          - Rocket de Laval
+
+          Pour ces trois equipes, verifie la date
+          et le statut des rencontres.
+          Ne presente pas un ancien match comme
+          un resultat de la veille.
+
+          Presente les actualites importantes,
+          blessures, transferts, performances,
+          bilans et enjeux quand les donnees
+          permettent de les confirmer.
+
+          Annonce les prochains matchs importants.
+          Convertis les horaires en heure de Paris.
+
+          Si une source est indisponible,
+          indique-le clairement.
+          Ne confonds pas une erreur de collecte
+          avec une absence de match.
+
+          Ne repete pas les anciennes actualites.
+          N'invente aucun score ni aucune information.
+
+          Commence par une introduction accrocheuse.
+          Termine par les matchs a suivre.
+
+          Ecris uniquement le texte a lire a voix haute,
+          sans tableau, sans titres techniques,
+          sans liens et sans indications sceniques.
+
+          Voici les donnees sportives :
+          {json.dumps(donnees, ensure_ascii=False)}
+          """
+
+          client = genai.Client()
+
+          response = client.models.generate_content(
+              model="gemini-3.8-flash",
+              contents=prompt
+          )
+
+          texte = response.text
+
+          if not texte:
+              raise RuntimeError("Journal vide")
+
+          with open("journal.txt", "w", encoding="utf-8") as f:
+              f.write(texte)
+
+          print(texte)
+          PY
+
+      - name: Enregistrer le journal
+        uses: actions/upload-artifact@v4
+        with:
+          name: Journal-sportif
+          path: |
+            journal.txt
+            donnees.json
+          retention-days: 7
