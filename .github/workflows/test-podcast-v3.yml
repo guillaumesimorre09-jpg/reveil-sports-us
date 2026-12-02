@@ -1,6 +1,9 @@
 name: Test podcast complet V3
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '30 8 * * *'
+      timezone: "Europe/Paris"
 permissions:
   contents: read
 jobs:
