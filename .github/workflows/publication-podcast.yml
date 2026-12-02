@@ -1,0 +1,167 @@
+name: Publication Le Reveil Sports US
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Test podcast complet V3"]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: publication-reveil-sports-us
+  cancel-in-progress: false
+
+jobs:
+  preparer:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Recuperer le MP3 V3 deja genere
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          RUN_ID="$SOURCE_RUN"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --workflow test-podcast-v3.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          fi
+          test -n "$RUN_ID" || { echo 'Aucun test V3 reussi trouve'; exit 1; }
+          mkdir -p "$RUNNER_TEMP/podcast-v3"
+          gh run download "$RUN_ID" --name Podcast-V3 --dir "$RUNNER_TEMP/podcast-v3"
+          test -s "$RUNNER_TEMP/podcast-v3/episode.mp3"
+          gh run view "$RUN_ID" --json createdAt --jq '.createdAt' > "$RUNNER_TEMP/podcast-v3/date.txt"
+
+      - name: Installer les outils de publication
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install Pillow
+          if ! command -v ffprobe >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Creer le flux RSS et conserver 30 episodes
+        run: |
+          python <<'PY'
+          import os, json, shutil, subprocess
+          from pathlib import Path
+          from datetime import datetime, timezone
+          from zoneinfo import ZoneInfo
+          from email.utils import format_datetime
+          import xml.etree.ElementTree as ET
+          from PIL import Image, ImageDraw, ImageFont
+
+          base = 'https://guillaumesimorre09-jpg.github.io/reveil-sports-us/'
+          title = 'Le Réveil Sports US'
+          description = ('Journal sportif quotidien en français : NHL, NFL, NBA, MLB, '
+                         'Canadiens de Montréal, Buffalo Bills, Cincinnati Bengals, '
+                         'San Antonio Spurs, Remparts de Québec, Lions de Trois-Rivières '
+                         'et Rocket de Laval. Narration par une voix de synthèse.')
+          src = Path(os.environ['RUNNER_TEMP']) / 'podcast-v3'
+          site = Path('podcast-public')
+          episodes = site / 'episodes'
+          episodes.mkdir(parents=True, exist_ok=True)
+          stamp = datetime.fromisoformat((src/'date.txt').read_text().strip().replace('Z','+00:00'))
+          day = stamp.astimezone(ZoneInfo('Europe/Paris')).date()
+          name = day.isoformat()
+          duration = float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',str(src/'episode.mp3')]))
+          if not 0 < duration <= 600:
+              raise ValueError('Durée audio invalide')
+          dest = episodes / (name+'.mp3')
+          meta = episodes / (name+'.json')
+          if not dest.exists() or not meta.exists():
+              shutil.copyfile(src/'episode.mp3',dest)
+              meta.write_text(json.dumps({'date':stamp.isoformat(),'duration':round(duration),'title':title+' — '+day.strftime('%d/%m/%Y')},ensure_ascii=False),encoding='utf-8')
+          files = sorted(episodes.glob('????-??-??.mp3'),reverse=True)
+          for old in files[30:]:
+              old.unlink()
+              old.with_suffix('.json').unlink(missing_ok=True)
+          cover = site/'cover.jpg'
+          if not cover.exists():
+              im = Image.new('RGB',(1400,1400),'#101e33')
+              draw = ImageDraw.Draw(im)
+              font_path = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+              if not Path(font_path).exists():
+                  font_path = subprocess.check_output(['fc-match','-f','%{file}','sans-serif:style=Bold'],text=True).strip()
+              draw.rectangle((0,0,1400,32),fill='#e74b3c')
+              for text,y,size,color in [('LE RÉVEIL',320,155,'#ffffff'),('SPORTS US',535,162,'#ffffff'),('NHL  •  NFL  •  NBA  •  MLB',830,64,'#a9c8eb'),('LE JOURNAL QUOTIDIEN',1050,61,'#ffffff')]:
+                  draw.text((700,y),text,font=ImageFont.truetype(font_path,size),fill=color,anchor='mm')
+              im.save(cover,quality=90)
+          itunes='http://www.itunes.com/dtds/podcast-1.0.dtd'
+          atom='http://www.w3.org/2005/Atom'
+          ET.register_namespace('itunes',itunes)
+          ET.register_namespace('atom',atom)
+          root=ET.Element('rss',{'version':'2.0'})
+          channel=ET.SubElement(root,'channel')
+          def add(parent,tag,text):
+              ET.SubElement(parent,tag).text=str(text)
+          add(channel,'title',title)
+          add(channel,'link',base)
+          add(channel,'description',description)
+          add(channel,'language','fr-fr')
+          add(channel,'lastBuildDate',format_datetime(datetime.now(timezone.utc),usegmt=True))
+          ET.SubElement(channel,'{'+atom+'}link',{'href':base+'feed.xml','rel':'self','type':'application/rss+xml'})
+          add(channel,'{'+itunes+'}author',title)
+          add(channel,'{'+itunes+'}explicit','false')
+          ET.SubElement(channel,'{'+itunes+'}image',{'href':base+'cover.jpg'})
+          ET.SubElement(channel,'{'+itunes+'}category',{'text':'Sports'})
+          add(channel,'{'+itunes+'}block','yes')
+          image=ET.SubElement(channel,'image')
+          add(image,'url',base+'cover.jpg')
+          add(image,'title',title)
+          add(image,'link',base)
+          for mp3 in sorted(episodes.glob('????-??-??.mp3'),reverse=True):
+              info=json.loads(mp3.with_suffix('.json').read_text(encoding='utf-8'))
+              url=base+'episodes/'+mp3.name
+              item=ET.SubElement(channel,'item')
+              add(item,'title',info['title'])
+              add(item,'description','Le journal des sports nord-américains du jour.')
+              add(item,'pubDate',format_datetime(datetime.fromisoformat(info['date'])))
+              ET.SubElement(item,'guid',{'isPermaLink':'false'}).text='reveil-sports-us-'+mp3.stem
+              ET.SubElement(item,'enclosure',{'url':url,'length':str(mp3.stat().st_size),'type':'audio/mpeg'})
+              add(item,'{'+itunes+'}duration',info['duration'])
+              add(item,'{'+itunes+'}explicit','false')
+          ET.indent(root)
+          ET.ElementTree(root).write(site/'feed.xml',encoding='utf-8',xml_declaration=True)
+          (site/'index.html').write_text('<!doctype html><html lang="fr"><meta charset="utf-8"><title>Le Réveil Sports US</title><h1>Le Réveil Sports US</h1><p>Journal sportif quotidien.</p><p><a href="feed.xml">Flux RSS du podcast</a></p></html>',encoding='utf-8')
+          print('Flux RSS prêt :', len(channel.findall('item')), 'épisode(s)')
+          PY
+
+      - name: Enregistrer les episodes dans le depot
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add podcast-public
+          if ! git diff --cached --quiet; then
+            git commit -m 'Mettre a jour le podcast'
+            git push origin HEAD:main
+          fi
+
+      - name: Preparer la publication Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: podcast-public
+
+  publier:
+    needs: preparer
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publier sur GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
