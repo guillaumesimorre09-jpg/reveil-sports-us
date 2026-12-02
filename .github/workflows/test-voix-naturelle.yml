@@ -1,0 +1,91 @@
+name: Test voix naturelle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-audio:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installer les outils
+        run: |
+          pip install "google-genai>=2.25.0"
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Generer la voix naturelle
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python <<'PY'
+          import base64
+          from google import genai
+
+          client = genai.Client(
+              http_options={"api_version": "v1beta"}
+          )
+
+          texte = """
+          Bonjour à toutes et à tous !
+          Bienvenue dans Le Réveil Sports US,
+          votre rendez-vous quotidien avec les sports
+          nord-américains.
+
+          Au programme, du hockey avec les Canadiens
+          de Montréal, du football américain avec
+          les Bills de Buffalo et les Bengals de Cincinnati,
+          et bien sûr du basketball avec les Spurs
+          de San Antonio.
+
+          Sans oublier nos équipes québécoises :
+          les Remparts de Québec, les Lions de Trois-Rivières
+          et le Rocket de Laval.
+
+          Installez-vous confortablement, prenez votre café,
+          et c'est parti pour votre journal sportif !
+          """
+
+          interaction = client.interactions.create(
+              model="gemini-3.8-flash-tts",
+              input=[{
+                  "type": "user_input",
+                  "content": [{
+                      "type": "text",
+                      "text": texte,
+                      "annotations": [{
+                          "type": "speech_metadata",
+                          "style": "Animateur radio sportif français, chaleureux, naturel, dynamique, enthousiaste, avec des pauses et des intonations variées, sans exagération."
+                      }]
+                  }]
+              }],
+              response_format={"type": "audio"},
+              generation_config={
+                  "speech_config": [
+                      {"voice": "Charon"}
+                  ]
+              }
+          )
+
+          with open("test.wav", "wb") as f:
+              f.write(base64.b64decode(
+                  interaction.output_audio.data
+              ))
+          PY
+
+          ffmpeg -y -i test.wav -b:a 96k test.mp3
+
+      - name: Enregistrer le podcast
+        uses: actions/upload-artifact@v4
+        with:
+          name: Test-voix-naturelle
+          path: test.mp3
+          retention-days: 7
