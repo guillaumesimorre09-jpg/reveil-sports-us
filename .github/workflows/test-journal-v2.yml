@@ -1,0 +1,206 @@
+name: Test journal sportif V2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  journal-v2:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installer les outils
+        run: pip install requests
+
+      - name: Collecter les resultats V2
+        run: |
+          python <<'PY'
+          import json
+          import requests
+          import unicodedata
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+
+          print("VERSION 2 ACTIVE", flush=True)
+
+          today = datetime.now(
+              ZoneInfo("America/New_York")
+          ).date()
+
+          yesterday = today - timedelta(days=1)
+
+          ligues = {
+              "NHL": "hockey/nhl",
+              "NFL": "football/nfl",
+              "NBA": "basketball/nba",
+              "MLB": "baseball/mlb"
+          }
+
+          donnees = {}
+          journal = [
+              "Bienvenue dans Le Réveil Sports US.",
+              f"Résultats du {yesterday}."
+          ]
+
+          def fetch(url, params):
+              r = requests.get(
+                  url, params=params, timeout=30
+              )
+              r.raise_for_status()
+              try:
+                  return r.json()
+              except ValueError:
+                  raw = r.text.strip()
+                  if "(" in raw and raw.endswith(");"):
+                      return json.loads(
+                          raw[raw.index("(")+1:-2]
+                      )
+                  raise
+
+          def normaliser(text):
+              return unicodedata.normalize(
+                  "NFKD", text
+              ).encode("ascii", "ignore").decode().lower()
+
+          for ligue, chemin in ligues.items():
+              print("Collecte :", ligue, flush=True)
+
+              base = (
+                  "https://site.api.espn.com/apis/"
+                  "site/v2/sports/" + chemin
+              )
+
+              info = {}
+              donnees[ligue] = info
+              journal.append(f"Passons à la {ligue}.")
+
+              for label, jour in [
+                  ("veille", yesterday),
+                  ("aujourdhui", today),
+                  ("demain", today + timedelta(days=1))
+              ]:
+                  try:
+                      data = fetch(
+                          base + "/scoreboard",
+                          {
+                              "dates": jour.strftime("%Y%m%d"),
+                              "limit": 100
+                          }
+                      )
+                      info[label] = data["events"]
+                  except Exception as e:
+                      info[label] = {"erreur": str(e)}
+
+              matchs = info["veille"]
+
+              if isinstance(matchs, list):
+                  nombre = 0
+                  for match in matchs:
+                      if match["status"]["type"].get("completed"):
+                          equipes = match["competitions"][0]["competitors"]
+
+                          score = " contre ".join(
+                              c["team"]["displayName"]
+                              + " : " + str(c.get("score", "?"))
+                              for c in equipes
+                          )
+
+                          journal.append(score + ".")
+                          nombre += 1
+
+                  if nombre == 0:
+                      journal.append(
+                          "Aucun résultat définitif trouvé."
+                      )
+              else:
+                  journal.append("Source indisponible.")
+
+              try:
+                  info["actualites"] = fetch(
+                      base + "/news", {"limit": 30}
+                  ).get("articles", [])
+              except Exception as e:
+                  info["actualites"] = {"erreur": str(e)}
+
+          hockey = [
+              ("Rocket de Laval", "ahl",
+               "ccb91f29d6744675", "laval"),
+              ("Lions de Trois-Rivières", "echl",
+               "2c2b89ea7345cae8", "trois"),
+              ("Remparts de Québec", "lhjmq",
+               "f322673b6bcae299", "quebec")
+          ]
+
+          for equipe, code, cle, recherche in hockey:
+              print("Collecte :", equipe, flush=True)
+
+              host = "lscluster.hockeytech.com"
+              if code == "lhjmq":
+                  host = "cluster.leaguestat.com"
+
+              try:
+                  data = fetch(
+                      "https://" + host + "/feed/index.php",
+                      {
+                          "feed": "modulekit",
+                          "view": "scorebar",
+                          "key": cle,
+                          "client_code": code,
+                          "numberofdaysback": 2,
+                          "numberofdaysahead": 3,
+                          "lang": "en",
+                          "fmt": "json"
+                      }
+                  )
+
+                  matchs = data["SiteKit"]["Scorebar"]
+
+                  selection = [
+                      m for m in matchs
+                      if recherche in normaliser(
+                          json.dumps(m, ensure_ascii=False)
+                      )
+                  ]
+
+                  donnees[equipe] = {
+                      "matchs": selection,
+                      "reponse_complete": matchs
+                  }
+
+                  print(equipe, len(selection), "matchs trouves")
+
+              except Exception as e:
+                  donnees[equipe] = {"erreur": str(e)}
+                  print("Erreur :", equipe, str(e))
+
+          journal.append(
+              "Fin du bulletin de test. "
+              "Merci de votre écoute."
+          )
+
+          with open("donnees.json", "w", encoding="utf-8") as f:
+              json.dump(
+                  donnees, f, ensure_ascii=False, indent=2
+              )
+
+          with open("journal.txt", "w", encoding="utf-8") as f:
+              f.write("\n\n".join(journal))
+
+          print("COLLECTE V2 TERMINEE", flush=True)
+          PY
+
+      - name: Enregistrer les resultats
+        uses: actions/upload-artifact@v4
+        with:
+          name: Journal-sportif-V2
+          path: |
+            journal.txt
+            donnees.json
+          retention-days: 7
