@@ -1,0 +1,73 @@
+name: Pilotage quotidien Sports US
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Horaires UTC, avec contrôle de l'heure française dans le script.
+    - cron: '30 6,7 * * *'
+    - cron: '17,47 7,8 * * *'
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: pilotage-reveil-sports-us
+  cancel-in-progress: false
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verifier le podcast du jour et relancer si necessaire
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 <<'PY'
+          import os, json, subprocess
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from urllib.request import urlopen
+          import xml.etree.ElementTree as ET
+
+          paris = ZoneInfo('Europe/Paris')
+          now = datetime.now(paris)
+          day = now.date().isoformat()
+          print('Date et heure de Paris :', now.isoformat(), flush=True)
+          if os.environ['EVENT'] == 'schedule' and not (510 <= now.hour*60+now.minute < 720):
+              print('Hors de la plage de generation du matin.')
+              raise SystemExit(0)
+
+          repo = os.environ['REPO']
+          owner, name = repo.split('/')
+          url = f'https://{owner.lower()}.github.io/{name}/feed.xml'
+          try:
+              with urlopen(url, timeout=20) as response:
+                  feed = ET.fromstring(response.read())
+              if any(item.findtext('guid') == 'reveil-sports-us-'+day for item in feed.findall('./channel/item')):
+                  print('Episode du jour deja publie : aucun appel Gemini.')
+                  raise SystemExit(0)
+          except (OSError, ET.ParseError) as e:
+              print('Flux non verifiable :', type(e).__name__)
+
+          def runs(workflow):
+              data = subprocess.check_output(['gh','run','list','--repo',repo,'--workflow',workflow,'--branch','main','--limit','50','--json','databaseId,status,conclusion,createdAt'], text=True)
+              return [r for r in json.loads(data) if datetime.fromisoformat(r['createdAt'].replace('Z','+00:00')).astimezone(paris).date().isoformat() == day]
+
+          def dispatch(workflow):
+              subprocess.run(['gh','workflow','run',workflow,'--repo',repo,'--ref','main'],check=True)
+
+          generation = runs('test-podcast-v3.yml')
+          publication = runs('publication-podcast.yml')
+          if any(r['status'] != 'completed' for r in generation+publication):
+              print('Une generation ou publication est deja en cours.')
+          elif any(r['conclusion'] == 'success' for r in generation):
+              print('Audio deja genere aujourd hui : relance de la publication uniquement.')
+              dispatch('publication-podcast.yml')
+          else:
+              print('Aucun audio reussi aujourd hui : lancement de la generation.')
+              dispatch('test-podcast-v3.yml')
+          PY
