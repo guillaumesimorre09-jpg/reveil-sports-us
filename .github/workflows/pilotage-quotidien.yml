@@ -18,56 +18,158 @@ concurrency:
 jobs:
   verifier:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
-      - name: Verifier le podcast du jour et relancer si necessaire
+      - name: Generer, publier et verifier le podcast du jour
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
         run: |
           python3 <<'PY'
-          import os, json, subprocess
+          import os, json, subprocess, time
           from datetime import datetime
           from zoneinfo import ZoneInfo
-          from urllib.request import urlopen
+          from urllib.request import Request, urlopen
           import xml.etree.ElementTree as ET
 
-          paris = ZoneInfo('Europe/Paris')
-          now = datetime.now(paris)
-          day = now.date().isoformat()
-          print('Date et heure de Paris :', now.isoformat(), flush=True)
-          if os.environ['EVENT'] == 'schedule' and not (510 <= now.hour*60+now.minute < 720):
-              print('Hors de la plage de generation du matin.')
-              raise SystemExit(0)
+          PARIS = ZoneInfo('Europe/Paris')
+          REPO = os.environ['REPO']
+          OWNER, NAME = REPO.split('/')
+          DAY = datetime.now(PARIS).date().isoformat()
+          GUID = 'reveil-sports-us-' + DAY
+          FEED = f'https://{OWNER.lower()}.github.io/{NAME}/feed.xml'
+          GEN = 'test-podcast-v3.yml'
+          PUB = 'publication-podcast.yml'
+          DEADLINE = time.monotonic() + 22*60
 
-          repo = os.environ['REPO']
-          owner, name = repo.split('/')
-          url = f'https://{owner.lower()}.github.io/{name}/feed.xml'
-          try:
-              with urlopen(url, timeout=20) as response:
-                  feed = ET.fromstring(response.read())
-              if any(item.findtext('guid') == 'reveil-sports-us-'+day for item in feed.findall('./channel/item')):
-                  print('Episode du jour deja publie : aucun appel Gemini.')
-                  raise SystemExit(0)
-          except (OSError, ET.ParseError) as e:
-              print('Flux non verifiable :', type(e).__name__)
+          def log(*args):
+              print(*args, flush=True)
+
+          def pause(seconds=10):
+              if time.monotonic() + seconds >= DEADLINE:
+                  raise RuntimeError('Delai maximal atteint : verifier les workflows.')
+              time.sleep(seconds)
+
+          def published():
+              try:
+                  request = Request(FEED + '?verification=' + str(time.time_ns()),
+                                    headers={'Cache-Control': 'no-cache', 'User-Agent': 'Reveil-Sports-US'})
+                  with urlopen(request, timeout=15) as response:
+                      feed = ET.fromstring(response.read())
+                  return any(item.findtext('guid') == GUID for item in feed.findall('./channel/item'))
+              except (OSError, ET.ParseError) as error:
+                  log('Flux non verifiable :', type(error).__name__)
+                  return False
+
+          def gh(*args):
+              return subprocess.check_output(['gh', *args], text=True, timeout=45)
 
           def runs(workflow):
-              data = subprocess.check_output(['gh','run','list','--repo',repo,'--workflow',workflow,'--branch','main','--limit','50','--json','databaseId,status,conclusion,createdAt'], text=True)
-              return [r for r in json.loads(data) if datetime.fromisoformat(r['createdAt'].replace('Z','+00:00')).astimezone(paris).date().isoformat() == day]
+              data = gh('run','list','--repo',REPO,'--workflow',workflow,'--branch','main',
+                        '--limit','50','--json','databaseId,status,conclusion,createdAt')
+              return sorted([r for r in json.loads(data)
+                  if datetime.fromisoformat(r['createdAt'].replace('Z','+00:00')).astimezone(PARIS).date().isoformat() == DAY],
+                  key=lambda r: (r['createdAt'], r['databaseId']), reverse=True)
+
+          def active(rows):
+              return next((r for r in rows if r['status'] != 'completed'), None)
+
+          def successful(rows):
+              return next((r for r in rows if r['status'] == 'completed' and r['conclusion'] == 'success'), None)
+
+          def wait_run(workflow, run_id):
+              log('Attente de', workflow, run_id)
+              while True:
+                  row = json.loads(gh('run','view',str(run_id),'--repo',REPO,'--json','status,conclusion'))
+                  if row['status'] == 'completed':
+                      log(workflow, run_id, ':', row['conclusion'])
+                      return row['conclusion'] == 'success'
+                  pause()
 
           def dispatch(workflow):
-              subprocess.run(['gh','workflow','run',workflow,'--repo',repo,'--ref','main'],check=True)
+              before = {r['databaseId'] for r in runs(workflow)}
+              log('Declenchement explicite :', workflow)
+              gh('workflow','run',workflow,'--repo',REPO,'--ref','main')
+              for _ in range(18):
+                  fresh = [r for r in runs(workflow) if r['databaseId'] not in before]
+                  if fresh:
+                      return fresh[0]['databaseId']
+                  pause(5)
+              raise RuntimeError('Execution declenchee mais non retrouvee : ' + workflow)
 
-          generation = runs('test-podcast-v3.yml')
-          publication = runs('publication-podcast.yml')
-          if any(r['status'] != 'completed' for r in generation+publication):
-              print('Une generation ou publication est deja en cours.')
-          elif any(r['conclusion'] == 'success' for r in generation):
-              print('Audio deja genere aujourd hui : relance de la publication uniquement.')
-              dispatch('publication-podcast.yml')
-          else:
-              print('Aucun audio reussi aujourd hui : lancement de la generation.')
-              dispatch('test-podcast-v3.yml')
+          def verify_feed(seconds=180):
+              until = time.monotonic() + seconds
+              while True:
+                  if published():
+                      log('Episode du jour confirme dans le flux RSS :', GUID)
+                      return True
+                  if time.monotonic() >= until:
+                      return False
+                  pause(10)
+
+          def main():
+              now = datetime.now(PARIS)
+              log('Date et heure de Paris :', now.isoformat())
+              if os.environ['EVENT'] == 'schedule' and not (510 <= now.hour*60+now.minute < 720):
+                  log('Hors de la plage de generation du matin.')
+                  return
+              if published():
+                  log('Episode du jour deja publie : aucun appel Gemini.')
+                  return
+
+              # Attendre une publication deja lancee avant toute nouvelle action.
+              p = active(runs(PUB))
+              if p:
+                  if wait_run(PUB, p['databaseId']) and verify_feed():
+                      return
+
+              # Reutiliser tout audio du jour deja genere avec succes.
+              g = active(runs(GEN))
+              if g:
+                  wait_run(GEN, g['databaseId'])
+              g = successful(runs(GEN))
+              if not g:
+                  if not wait_run(GEN, dispatch(GEN)):
+                      raise RuntimeError('La generation a echoue. Aucun ancien episode ne sera publie.')
+                  g = successful(runs(GEN))
+                  if not g:
+                      raise RuntimeError('Generation du jour introuvable apres execution.')
+              log('Audio du jour disponible :', g['databaseId'])
+
+              # Laisser une chance a la publication workflow_run existante.
+              for _ in range(6):
+                  if published():
+                      log('Episode du jour deja publie.')
+                      return
+                  p = active(runs(PUB))
+                  if p:
+                      if wait_run(PUB, p['databaseId']) and verify_feed():
+                          return
+                      break
+                  pause(10)
+
+              # Si un deploiement a deja reussi, laisser le CDN se mettre a jour.
+              p = successful(runs(PUB))
+              if p and p['createdAt'] >= g['createdAt']:
+                  if verify_feed(90):
+                      return
+              if published():
+                  log('Episode du jour deja publie.')
+                  return
+              p = active(runs(PUB))
+              if p:
+                  if wait_run(PUB, p['databaseId']) and verify_feed():
+                      return
+              if published():
+                  return
+
+              # Declenchement explicite : le programme de publication existant
+              # recupere le dernier audio V3 reussi sur main.
+              if not wait_run(PUB, dispatch(PUB)):
+                  raise RuntimeError('Publication en echec : verifier ses journaux.')
+              if not verify_feed():
+                  raise RuntimeError('Publication terminee mais episode du jour absent du flux RSS.')
+
+          main()
           PY
