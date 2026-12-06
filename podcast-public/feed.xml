@@ -5,7 +5,7 @@
     <link>https://guillaumesimorre09-jpg.github.io/reveil-sports-us/</link>
     <description>Journal sportif quotidien en français : NHL, NFL, NBA, MLB, Canadiens de Montréal, Buffalo Bills, Cincinnati Bengals, San Antonio Spurs, Remparts de Québec, Lions de Trois-Rivières et Rocket de Laval. Narration par une voix de synthèse.</description>
     <language>fr-fr</language>
-    <lastBuildDate>Sat, 05 Dec 2026 09:54:53 GMT</lastBuildDate>
+    <lastBuildDate>Sun, 06 Dec 2026 07:35:28 GMT</lastBuildDate>
     <atom:link href="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>Le Réveil Sports US</itunes:author>
     <itunes:explicit>false</itunes:explicit>
@@ -17,6 +17,15 @@
       <title>Le Réveil Sports US</title>
       <link>https://guillaumesimorre09-jpg.github.io/reveil-sports-us/</link>
     </image>
+    <item>
+      <title>Le Réveil Sports US — 06/12/2026</title>
+      <description>Le journal des sports nord-américains du jour.</description>
+      <pubDate>Sun, 06 Dec 2026 07:30:55 +0000</pubDate>
+      <guid isPermaLink="false">reveil-sports-us-2026-12-06</guid>
+      <enclosure url="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/episodes/2026-12-06.mp3" length="2589452" type="audio/mpeg" />
+      <itunes:duration>216</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
     <item>
       <title>Le Réveil Sports US — 05/12/2026</title>
       <description>Le journal des sports nord-américains du jour.</description>
