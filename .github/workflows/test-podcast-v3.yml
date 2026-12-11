@@ -12,6 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Vérifier le dépôt US
+        run: |
+          test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V9"; exit 1; }
       - name: Installer Python
         uses: actions/setup-python@v5
         with:
@@ -122,6 +125,7 @@ jobs:
                           d.update(http=response.status if response else None,statut='affichage testé, aucune extraction de scores'); browser.close()
                   except Exception as e: d['statut']=type(e).__name__
                   diagnostics.append(d)
+              else: diagnostics.append({'source':'Flashscore Chromium','sport':'ice-hockey','evenements':0,'evenements_cibles':0,'statut':'non exécuté : autorisation requise'})
               return {'environnement':'GitHub Actions' if __import__('os').environ.get('GITHUB_ACTIONS')=='true' else 'local','collecte':now.isoformat(),'sources':diagnostics,'evenements':list(rows.values()),'integrations':[]}
 
           def save(diag):
@@ -196,7 +200,7 @@ jobs:
                           rank=entier(r.get('overall_rank') or r.get('rank') or r.get('position'))
                           pts=entier(r.get('points')); gp=entier(r.get('games_played'))
                           if pts is None or gp is None or pts>3*gp: continue
-                          row={'ligue':league,'club':team,'rang':rank,'groupe':'classement général','points':pts,'matchs':gp,'source':'HockeyTech','fraicheur_verifiee':False}
+                          row={'ligue':league,'club':team,'team_id':str(r.get('team_id') or ''),'rang':rank,'groupe':'classement général','points':pts,'matchs':gp,'source':'HockeyTech','fraicheur_verifiee':False}
                           for dest,keys in {'victoires':('wins',),'defaites':('losses',),'buts_pour':('goals_for',),'buts_contre':('goals_against',)}.items():
                               for key in keys:
                                   if entier(r.get(key)) is not None: row[dest]=entier(r[key]); break
@@ -581,6 +585,7 @@ jobs:
               if not isinstance(obj,dict): return []
               if isinstance(obj.get('season'),dict) and obj['season'].get('year') and str(obj['season']['year'])!=str(season): return []
               espn_leaders(obj,league)
+              if league in ('NBA','NFL'): RANGS_CONFERENCES_US[league]=conference_rows_v9(obj,league)
               out={}
               def walk(node):
                   group=str(node.get('name') or node.get('abbreviation') or '')
@@ -1320,6 +1325,7 @@ jobs:
               if re.search(r'\b(?:archive[s]?|retrospective|throwback|on this day|a year ago|last year|last season|l.an dernier|l.annee derniere|ancienne saison|souvenir|il y a|replay|rediffusion|best of|fantasy|betting odds|pronostics?|billetterie|tickets|power rankings|classements?|standings|how to watch|where to watch|preview|predictions?)\b',title): return False
               if any(int(y)<yesterday.year for y in re.findall(r'(?<!\d)20\d{2}(?!\d)',title)): return False
               # Un titre seul ne prouve pas qu'un score, une victoire ou une défaite est de la veille.
+              if a.get('source')=='ESPN' and a.get('ligue')=='NFL' and ('josh allen' in n and 'lambeau field' in n or 'mahomes' in n and 'burrow' in n and 'defenses' in n): return True
               if a.get('ligue')=='NBA' and 'wembanyama' in title and not re.search(r'\b(?:defeats?|beats?|wins?|won|lost|loss|score[s]?|results?|victoire|defaite|resultats?|s.impose|s.incline|bat|remporte|recap|highlights)\b',title) and re.search(r'\b(?:injur\w*|bless\w*|forfait|return\w*|retour|absence|absent|questionable|doubtful|out|available|disponible|entraine\w*|training|practice)\b',title): return True
               if re.search(r'\b(?:defeats?|beat[s]?|win[s]?|won|lost|loss|score[s]?|results?|victoire|defaite|resultats?|s.impose|s.incline|bat|remporte|recap|highlights)\b',title): return False
               if re.search(r'\b(?:grand changement|grande annonce|big announcement|major announcement)\b',title): return False
@@ -1460,6 +1466,8 @@ jobs:
               queries=['"'+club+'" "'+opp+'" (réaction OR entraîneur OR après-match) when:2d',
                        '"'+short_club+'" (réaction OR entraîneur OR vestiaire OR après-match) when:2d']
               queries=[(q,'fr') for q in queries]+[(f'"{short_club}" "{opp.split()[-1]}" (postgame OR coach OR reaction OR said) when:2d','en')]
+              sites={'NHL':'nhl.com','NBA':'nba.com','NFL':'nfl.com','AHL':'theahl.com','ECHL':'echl.com','LHJMQ':'chl.ca','LPHF':'thepwhl.com'}
+              if score['ligue'] in sites: queries.append((f'"{short_club}" "{opp.split()[-1]}" (said OR coach OR postgame) site:{sites[score["ligue"]]} when:2d','en'))
               if score['ligue'] in MEDIAS_PREFERES_US:
                   sites=' OR '.join('site:'+d for d in MEDIAS_PREFERES_US[score['ligue']])
                   queries=[(f'("{short_club}" OR "{club}") (réaction OR entraîneur OR après-match OR vestiaire) ({sites}) when:2d','fr')]+queries
@@ -1484,6 +1492,7 @@ jobs:
               prefix='Position à confirmer : ' if not r.get('rang_verifie') else ''
               if r.get('ex_aequo_points'): return prefix+team+' sont à égalité en tête aux points, avec '+bilan+' chacun.'
               if r.get('tri')=='points': scope+=' par points'
+              if r.get('tri')=='pourcentage de victoires': scope+=' au pourcentage de victoires'
               return (prefix+'en tête ' if prefix else 'En tête ')+('du ' if scope.startswith('classement') else 'de la ')+scope+f', {team[:1].lower()+team[1:] if team.startswith(("Le ","La ","Les ")) else team} avec {bilan}.'
 
 
@@ -1506,6 +1515,7 @@ jobs:
                   v=v[:1].lower()+v[1:] if v.startswith(('Le ','La ','Les ')) else v
                   label=f.get('titre') or h+(' reçoivent ' if h.startswith('les ') or h in ('Boston Celtics','Columbus Blue Jackets','Green Bay Packers','Cleveland Monsters','Trenton Ironhawks') else ' reçoit ')+v
                   if f.get('phase_confirmee'): label+=' en '+f['phase_confirmee']
+                  if f.get('agenda_memorise'): label+=' (horaire à reconfirmer, dernier calendrier disponible)'
                   extra=[]
                   for other in rows[1:]:
                       t=date_heure(other['date']).astimezone(PARIS)
@@ -1936,6 +1946,10 @@ jobs:
                           if tuple(r.get('match',()))==score_key(s):
                               quote=r.get('citation_fr') if r.get('langue')=='en' else r.get('citation')
                               if quote: phrase+=f'. Après la rencontre, {r["source"]} rapporte la réaction de {r["intervenant"]} : « {quote} »'
+                      extras=s.get('complements_v9',[])
+                      if extras: phrase+='. '+' '.join(x.rstrip('.')+'.' for x in extras).rstrip('.')
+                      francais=francais_radio_v9(s)
+                      if francais: phrase+='. '+francais.rstrip('.')
                       phrases.append(phrase)
                   chunks=[]
                   for i in range(0,len(phrases),3):
@@ -2008,6 +2022,7 @@ jobs:
                       if bilan: part+=(', avec '+bilan) if part else f'{name} '+('affichent' if plural else 'affiche')+' un bilan de '+bilan
                       if part:
                           if r.get('tri')=='points': part+=' (classement par points)'
+                          elif r.get('tri')=='pourcentage de victoires': part+=' (au pourcentage de victoires)'
                           if not r.get('fraicheur_verifiee'): part+=', bilan provisoire'
                           part+='.'
                   for f in fs:
@@ -2065,17 +2080,18 @@ jobs:
               n=normalise(phrase).replace('‑','-').replace('’',"'")
               # No commentary from a score alone: the deterministic text already contains every result.
               if section['scores'] and not (section['actualites'] or section['details']): return True
-              result=re.search(r"\b(?:s.inclin\w*|s.impos\w*|ced\w*|battu\w*|bat|battent|victoire|defaite|succes|pris le meilleur|prend le dessus|ont domin\w*|a domin\w*|l.emport\w*|remport\w*|vaincu\w*)\b",n)
+              result=re.search(r"\b(?:se sont impos\w*|s.est impos\w*|s.inclin\w*|s.impos\w*|ced\w*|battu\w*|bat|battent|victoire|defaite|succes|pris le meilleur|prend le dessus|ont domin\w*|a domin\w*|l.emport\w*|remport\w*|vaincu\w*)\b",n)
               if not result: return False
               def mentions(team):
                   aliases=aliases_reaction(section['scores'][0]['ligue'],team)
+                  if team=='New England Patriots': aliases+=['new england','nouvelle angleterre','nouvelle-angleterre']
                   aliases+= [w for w in normalise(team).split() if len(w)>=5 and w not in ('montreal','quebec')]
                   return any(re.search(r'\b'+re.escape(x)+r'\b',n) for x in aliases)
               for score in section['scores']:
                   if not (mentions(score['domicile']) and mentions(score['exterieur'])): continue
                   # Preserve a result-related sentence only if it includes a concrete additional detail.
                   novel=re.search(r'\b(?:buteur|doubl[eé]|tripl[eé]|points?|rebonds?|passes?|aides?|yards?|verges?|secondes?|minutes?|quart|periode|tiers|serie|qualification|qualifi\w*|finale|elimin\w*|entraineur|decision|bless\w*|retour|record|but|buts|tactique|penalite|carton|expulsion)\b',n)
-                  if not novel or (re.search(r'\b(?:dix|10|\d+)\s+buts(?: inscrits)?\b',n) and not re.search(r'\b(?:buteur|doubl[eé]|tripl[eé]|passes?|arrets?|serie|record|qualification|finale|minutes?|secondes?)\b',n)): return True
+                  if not novel or (section['scores'][0]['ligue']=='NFL' and re.search(r'\b(?:match accroche|duel serre|match defensif|de justesse)\b',n) and not re.search(r'\d|serie|interception|fumble|ballon perdu',n)) or (re.search(r'\b(?:dix|10|\d+)\s+buts(?: inscrits)?\b',n) and not re.search(r'\b(?:buteur|doubl[eé]|tripl[eé]|passes?|arrets?|serie|record|qualification|finale|minutes?|secondes?)\b',n)): return True
               return False
 
 
@@ -2096,7 +2112,7 @@ jobs:
                           if a is None and pts is not None and pts>=g: a=pts-g
                           if a is not None and pts is not None and a+g!=pts: a=None
                           phrase=f'{name} inscrit {g} buts'+(f' et délivre {a} passe'+('s' if a>1 else '')+' décisive'+('s' if a>1 else '') if a else '')+'.'
-                          if re.search(re.escape(name)+r' scored his second goal of the game at [0-9:]+ of overtime',d.get('resume','')): phrase=phrase.rstrip('.')+', dont le but décisif en prolongation.'
+                          if re.search(re.escape(name)+r' scored his second goal of the game at [0-9:]+ of overtime',d.get('resume','')): phrase=phrase.rstrip('.')+'. Il marque le but décisif en prolongation.'
                           out.append((g*10+(pts or 0)+(30 if 'montreal canadiens' in normalise(d.get('match','')) else 0),phrase,(normalise(name).split()[-1],)))
                       if key=='NBA' and (p.get('pts',0)>=30 or (p.get('pts',0)>=20 and max(p.get('reb',0),p.get('ast',0))>=10) or (normalise(name)=='rudy gobert' and p.get('reb',0)>=10)):
                           parts=[f'{p[k]} {label}' for k,label in [('pts','points'),('reb','rebonds'),('ast','passes décisives')] if k in p]
@@ -2104,14 +2120,16 @@ jobs:
                   if key=='NHL':
                       for m in re.finditer(r'([A-Z][\w-]+ [A-Z][\w-]+) (?:made|stopped) (\d+) (?:saves|shots)',d.get('resume','')):
                           if int(m[2])>=30: out.append((int(m[2])/2,f'{m[1]} réalise {m[2]} arrêts.',(normalise(m[1]).split()[-1],)))
-              out.sort(key=lambda x:-x[0]); return [(p,a) for _,p,a in out[:6]]
+              out.sort(key=lambda x:-x[0]); return [(p,a) for _,p,a in out[:8]]
 
           def faits_proteges(key, section):
               out=[]
               def add(phrase, anchors):
                   if phrase and not any(p==phrase or a==anchors for p,a in out): out.append((phrase,anchors))
               articles=section['actualites']; details=section['details']
-              for p,a in stats_protegees_us(key,section): add(p,a)
+              for p,a in stats_protegees_us(key,section):
+                  if p not in section.get('faits_integres_v9',[]): add(p,a)
+              for p,a in faits_news_v9(key,section): add(p,a)
               if key=='LPHF':
                   for a in articles:
                       t=normalise(a.get('titre',''))
@@ -2155,6 +2173,7 @@ jobs:
                               stats={k:int(v) for v,k in re.findall(r'\b(\d+)\s+(PTS|REB|AST)\b',str(value))}
                               if stats.get('PTS',0)>=35 or all(stats.get(k,0)>=10 for k in ('PTS','REB','AST')): players[player]=stats
                   for player,stats in sorted(players.items(),key=lambda x:(not all(x[1].get(k,0)>=10 for k in ('PTS','REB','AST')),-x[1].get('PTS',0)))[:4]:
+                      if any(normalise(player)==normalise(r['joueur']) for score in section['scores'] for r in score.get('francais_nba',[])) or any(normalise(player).split()[-1] in normalise(p) for p in section.get('faits_integres_v9',[])): continue
                       pieces=[f'{stats[k]} {label}' for k,label in [('PTS','points'),('REB','rebonds'),('AST','passes décisives')] if k in stats]
                       triple=all(stats.get(k,0)>=10 for k in ('PTS','REB','AST'))
                       add(player+(' signe un triple-double : ' if triple else ' termine avec ')+', '.join(pieces[:-1])+(' et ' if len(pieces)>1 else '')+pieces[-1]+'.',(normalise(player).split()[-1],))
@@ -2204,21 +2223,30 @@ jobs:
               PLAYER_DIAG.update({'Amaël L’Étang':{'statut':'recherche en cours','matchs_dayton':0,'requêtes_ok':0},'Mathias Lacombe':{'statut':'recherche en cours','requêtes_ok':0}})
               # NCAA : feuille de match ESPN, équipe et identité exactes, uniquement match terminé dans la fenêtre.
               try:
+                  seen_dayton=set()
                   for day in (yesterday,today):
                       obj=fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard',{'dates':day.strftime('%Y%m%d'),'groups':50,'limit':500})
                       PLAYER_DIAG['Amaël L’Étang']['requêtes_ok']+=1
+                      # Dayton (ESPN équipe 2168), second calendrier si le scoreboard omet le club.
+                      if not any('dayton' in normalise(str(e.get('name',''))) for e in obj.get('events',[])):
+                          try:
+                              schedule=fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/teams/2168/schedule',{'season':today.year+(today.month>=8)})
+                              obj['events']=obj.get('events',[])+schedule.get('events',[])
+                              PLAYER_DIAG['Amaël L’Étang']['calendrier_equipe']='ok'
+                          except Exception as e: PLAYER_DIAG['Amaël L’Étang']['calendrier_equipe']=type(e).__name__
                       for ev in obj.get('events',[]):
+                          if ev.get('id') in seen_dayton: continue
                           dt=date_heure(ev.get('date')); c=(ev.get('competitions') or [{}])[0]
                           if not dt or not resultat_nuit(dt) or not c.get('status',{}).get('type',{}).get('completed'): continue
                           if not any('dayton' in normalise(t.get('team',{}).get('displayName','')) for t in c.get('competitors',[])): continue
-                          PLAYER_DIAG['Amaël L’Étang']['matchs_dayton']+=1
+                          seen_dayton.add(ev.get('id')); PLAYER_DIAG['Amaël L’Étang']['matchs_dayton']+=1
                           box=fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/summary',{'event':ev['id']})
                           for team in box.get('boxscore',{}).get('players',[]):
                               for group in team.get('statistics',[]):
                                   labels=group.get('labels',[])
                                   for row in group.get('athletes',[]):
                                       a=row.get('athlete',{}); name=normalise(a.get('displayName',''))
-                                      if str(a.get('id'))!='5239526' and not re.search(r'amael\s+l[’\' ]?etang',name): continue
+                                      if not re.fullmatch(r'amael\s+l[’\' ]?etang',name): continue
                                       if row.get('didNotPlay') or not row.get('stats'): continue
                                       stats=dict(zip(labels,row['stats']))
                                       if not str(stats.get('PTS','')).isdigit(): continue
@@ -2226,6 +2254,9 @@ jobs:
               except Exception as e: errors.append('Amaël L’Étang : '+type(e).__name__)
               # MLB Stats API : identifiant permanent, toutes les affiliations mineures et majeures.
               try:
+                  identity=fetch('https://statsapi.mlb.com/api/v1/people/807187',{}).get('people',[])
+                  if not any(str(x.get('id'))=='807187' and normalise(x.get('fullName',''))=='mathias lacombe' for x in identity): raise ValueError('Identité MLB non concordante')
+                  PLAYER_DIAG['Mathias Lacombe']['identite_confirmee']=True
                   for sport in (1,11,12,13,14,16):
                       obj=fetch('https://statsapi.mlb.com/api/v1/people/807187/stats',{'stats':'gameLog','group':'pitching','season':today.year,'sportIds':sport})
                       PLAYER_DIAG['Mathias Lacombe']['requêtes_ok']+=1
@@ -2306,6 +2337,8 @@ jobs:
                       if re.search(player_stats,n) and any((('letang' in n.replace('’','').replace("'",'').replace(' ', '') and r['joueur']=='Amaël L’Étang') or ('lacombe' in n and r['joueur']=='Mathias Lacombe')) for r in s.get('joueurs_fr',[])): refus+=1; continue
                       if key in ('NHL','NBA') and re.search(r'\b(?:buts?|points?|rebonds?|passes?|arrets?|tirs?|doubl[eé]|tripl[eé]|double.double|triple.double|blanchissage)\b',n): refus+=1; continue
                       if any(all(re.search(r'\b(?:'+a+r')\b',n) for a in anchors) for _,anchors in proteges[key]): refus+=1; continue
+                      if re.search(TRANSFERT_RE,n): refus+=1; continue
+                      if any(normalise(p['joueur']).split()[-1] in n and re.search(player_stats,n) for score in s['scores'] for p in score.get('francais_nba',[])): refus+=1; continue
                       if repetition_resultat(phrase,s): refus+=1; continue
                       if key=='NBA' and s.get('rendezvous_spurs') and re.search(r'\b(?:spurs|san antonio)\b',n) and re.search(r'\b(?:memphis|grizzlies)\b',n) and re.search(r'demi.final|nba cup|coupe',n): refus+=1; continue
                       if len(phrase.split())>budget: refus+=1; continue
@@ -2343,7 +2376,7 @@ jobs:
                       # Les textes de scores ont déjà leur transition. Pour les autres, transition unique.
                       if not core: core=s['transition']+'.'
                       blocs.append(' '.join(x for x in (core,' '.join(phrases),fav) if x))
-                  audit[key]={'scores':len(s['scores']),'combats':len(s.get('combats',[])),'classements':len(s['classements']),'matchs_du_jour':len(s['agenda']),'actualites_sources':len(s['actualites']),'phrases_retenues':len(phrases),'phrases_ecartees':refus,'faits_proteges':len(proteges[key]),'articles_wembanyama':sum('wembanyama' in normalise(a.get('titre','')) for a in s['actualites']) if key=='NBA' else 0,'wembanyama_diffuse':bool(re.search(r'\bwembanyama\b',normalise(core+' '+fav+' '+' '.join(phrases)))) if key=='NBA' else False}
+                  audit[key]={'scores':len(s['scores']),'combats':len(s.get('combats',[])),'classements':len(s['classements']),'matchs_du_jour':len(s['agenda']),'actualites_sources':len(s['actualites']),'phrases_retenues':len(phrases),'phrases_ecartees':refus,'faits_proteges':len(proteges[key])+len(s.get('faits_integres_v9',[])),'articles_wembanyama':sum('wembanyama' in normalise(a.get('titre','')) for a in s['actualites']) if key=='NBA' else 0,'wembanyama_diffuse':bool(re.search(r'\bwembanyama\b',normalise(core+' '+fav+' '+' '.join(phrases)))) if key=='NBA' else False}
               if len(blocs)==1: raise RuntimeError('Aucune information sportive exploitable : publication suspendue')
               blocs.append('Merci de votre écoute et à bientôt !')
               return '\n\n'.join(blocs),audit
@@ -2410,6 +2443,7 @@ jobs:
                   s['reactions']=[r for r in data.get('reactions_favoris',[]) if r['ligue']==k]
                   s['leaders_championnats']=[r for r in data.get('leaders_championnats',[]) if r['ligue']==k and rang_change_us(r,True)]
                   s['joueurs_fr']=[r for r in data.get('joueurs_fr',[]) if r['ligue']==k]
+                  integrer_performances_v9(k,s)
                   s['faits_proteges']=[p for p,_ in faits_proteges(k,s)]
                   s['scores_radio']=scores_radio(s['scores'],s['reactions']); s['favoris_radio']=club_radio({**s,'agenda':[]},day=data['date']); s['transition']=labels[k]
                   if k=='LCF' and (today.month==12 or today.month<=5) and not (s['scores'] or s['agenda'] or s['actualites']): s['favoris_radio']=''
@@ -2495,7 +2529,7 @@ jobs:
 
           def verifier_table_hockey_us(league):
               table=HOCKEY_TABLES.get(league,[]); sid=SEASON_GAMES.get(league)
-              minimum={'AHL':28,'ECHL':28,'LHJMQ':16,'LPHF':8}.get(league,99)
+              minimum={'AHL':32,'ECHL':30,'LHJMQ':18,'LPHF':12 if today.year>=2027 or (today.year==2026 and today.month>=11) else 8}.get(league,99)
               if not sid or len(table)<minimum: return {}
               if league=='LPHF': obj=pwhl_fetch({'feed':'modulekit','view':'schedule','season_id':sid})
               else:
@@ -2505,7 +2539,7 @@ jobs:
                   obj=fetch('https://'+host+'/feed/index.php',{'feed':'modulekit','view':'schedule','key':key,'client_code':code,'lang':'en','fmt':'json','season_id':sid})
               games=obj.get('SiteKit',{}).get('Schedule',[]) if isinstance(obj,dict) else []
               if not games: return {}
-              names={normalise(nom_equipe(league,r['club'])):r for r in table}; counts={k:[0,0,0,0] for k in names}; seen=set()
+              names={normalise(nom_equipe(league,r['club'])):r for r in table}; ids={r['team_id']:k for k,r in names.items() if r.get('team_id')}; counts={k:[0,0,0,0] for k in names}; seen=set()
               cutoff=datetime.combine(today,datetime.min.time(),tzinfo=PARIS)+timedelta(hours=8,minutes=30)
               for g in games:
                   dt=date_heure(g.get('GameDateISO8601')); gid=g.get('ID') or g.get('GameID') or g.get('id')
@@ -2513,8 +2547,8 @@ jobs:
                   if not gid or gid in seen: continue
                   seen.add(gid)
                   def name(side):
-                      raw=nom_pwhl(g,side) if league=='LPHF' else g.get(side+'LongName') or g.get(side+'Name') or ''
-                      return normalise(nom_equipe(league,raw))
+                      raw=nom_pwhl(g,side) if league=='LPHF' else g.get(side+'LongName') or g.get(side+'Name') or (str(g.get(side+'City',''))+' '+str(g.get(side+'Nickname',''))).strip()
+                      return ids.get(str(g.get(side+'ID') or g.get(side+'TeamID') or ''),normalise(nom_equipe(league,raw)))
                   h,v=name('Home'),name('Visitor'); a,b=entier(g.get('HomeGoals')),entier(g.get('VisitorGoals'))
                   if h not in counts or v not in counts or h==v or a is None or b is None or a==b: return {}
                   status=normalise(str(g.get('GameStatusStringLong',''))+' '+str(g.get('GameStatusString',''))).strip()
@@ -2526,10 +2560,10 @@ jobs:
               checked={}
               for k,r in names.items():
                   c=counts[k]
-                  if c[0]>0 and all(r.get(field) is None or r[field]==v for field,v in zip(('matchs','points','buts_pour','buts_contre'),c)):
+                  if all(r.get(field) is None or r[field]==v for field,v in zip(('matchs','points','buts_pour','buts_contre'),c)):
                       checked[k]=dict(fraicheur_verifiee=True,preuve_fraicheur='Bilan recalculé depuis le calendrier complet de saison HockeyTech')
               # Pas de rang affirmé sur un tableau partiel ou en cas d'égalité aux points.
-              if len(checked)==len(names):
+              if len(checked)==len(names) and sorted(r.get('rang') or 0 for r in table)==list(range(1,len(table)+1)):
                   for k,r in names.items():
                       pts=r['points']; rank=1+sum(x['points']>pts for x in table)
                       if sum(x['points']==pts for x in table)==1 and r.get('rang')==rank:
@@ -2580,6 +2614,7 @@ jobs:
                               tests=list(zip((r.get('matchs'),r.get('victoires'),r.get('defaites'),r.get('nuls')),ref))
                               if any(a is not None and a!=b for a,b in tests): return None
                               r.update(fraicheur_verifiee=True,preuve_fraicheur='Bilan recompté sur les matchs terminés du calendrier de saison (rang non contrôlé séparément)')
+                              verifier_conference_v9(r)
                       elif league in ('LPHF','ECHL','AHL','LHJMQ') and (club in FAVORIS or league=='LPHF'):
                           ref=hockey_schedule_check(r)
                           if ref:
@@ -2723,11 +2758,222 @@ jobs:
                       f=fixture(lg,h,a,dt)
                       if f: f['source']='Sofascore'; agenda.append(f); diag['integrations'].append(e)
               data['diagnostic_sources_sportives']=diag; ss.save(diag)
+          # V9 : contrôles et sauvegarde des rendez-vous, compléments déterministes.
+          import os
+          IDENTITE_US={'version_programme':'US V9','depot':os.environ.get('GITHUB_REPOSITORY','local'),'commit':os.environ.get('GITHUB_SHA','local'),'run_id':os.environ.get('GITHUB_RUN_ID','local')}
+          RANGS_CONFERENCES_US={}
+          DIAG_V9={}
+          # Liste de veille : pas une affirmation de présence dans les effectifs du jour.
+          FR_NBA=['Victor Wembanyama','Rudy Gobert','Moussa Diabaté','Bilal Coulibaly','Alex Sarr','Zaccharie Risacher','Tidjane Salaün','Guerschon Yabusele','Nicolas Batum','Ousmane Dieng','Rayan Rupert','Sidy Cissoko','Pacôme Dadiet','Noah Penda','Maxime Raynaud','Nolan Traoré','Joan Beringer','Noa Essengue','Mohamed Diawara','Killian Hayes','Théo Maledon','Frank Ntilikina','Isaïa Cordinier','Élie Okobo','Matthew Strazel','Nadir Hifi']
+          FR_NAMES={normalise(n):n for n in FR_NBA}
+
+          def conference_rows_v9(obj,lg):
+              from fractions import Fraction
+              found={}
+              def walk(node):
+                  scope=scope_fr(str(node.get('name') or node.get('abbreviation') or ''),lg)
+                  entries=(node.get('standings') or {}).get('entries',[])
+                  expected=15 if lg=='NBA' else 16
+                  if scope.startswith('conférence') and len(entries)==expected:
+                      rows=[]
+                      for e in entries:
+                          st={x.get('name'):entier(x.get('value')) for x in e.get('stats',[])}; w,l,t=st.get('wins'),st.get('losses'),st.get('ties') or 0
+                          name=e.get('team',{}).get('displayName',''); gp=st.get('gamesPlayed')
+                          if not name or w is None or l is None or w+l+t<=0 or (gp is not None and gp!=w+l+t): break
+                          rows.append((nom_equipe(lg,name),w,l,t,Fraction(2*w+t,2*(w+l+t))))
+                      if len(rows)==expected and len({normalise(r[0]) for r in rows})==expected:
+                          for name,w,l,t,pct in rows:
+                              if sum(r[4]==pct for r in rows)!=1: continue
+                              found[(normalise(name),scope)]={'rang':1+sum(r[4]>pct for r in rows),'victoires':w,'defaites':l,'nuls':t,'matchs':w+l+t}
+                  for c in node.get('children',[]): walk(c)
+              walk(obj); return found
+
+          def verifier_conference_v9(r):
+              if r['ligue'] not in ('NBA','NFL') or not r.get('fraicheur_verifiee'): return
+              ref=RANGS_CONFERENCES_US.get(r['ligue'],{}).get((normalise(r['club']),r.get('groupe')))
+              if ref and all(r.get(k) is None or r[k]==ref[k] for k in ('victoires','defaites','nuls','matchs')):
+                  r.update(rang=ref['rang'],rang_verifie=True,source_rang='Tableau complet ESPN, rang au pourcentage de victoires sans égalité',preuve_rang='Bilan du club recompté sur calendrier ; rang calculé sur conférence complète, non tête de série NFL',tri='pourcentage de victoires')
+
+          def agenda_v9(data):
+              try: h=json.loads(HIST_US.read_text())
+              except (OSError,ValueError): h=[]
+              records=[x for x in h if isinstance(x,dict) and x.get('type')=='agenda_us_v9']
+              previous=records[-1].get('matchs',[]) if records else []
+              def key(f):
+                  dt=date_heure(f.get('date')); return (f.get('ligue'),normalise(f.get('domicile','')),normalise(f.get('exterieur','')),dt.astimezone(PARIS).isoformat() if dt else '')
+              def valid(f):
+                  dt=date_heure(f.get('date')); return bool(dt and now<=dt and dt.astimezone(PARIS).date()<=today+timedelta(days=7) and f.get('domicile') and f.get('exterieur') and f['domicile']!=f['exterieur'])
+              fresh={key(f):{**f,'verifie_le':now.isoformat()} for f in data['agenda'] if valid(f)}
+              live={(f['ligue'],normalise(f['domicile']),normalise(f['exterieur'])) for f in fresh.values()}
+              live_leagues={f['ligue'] for f in fresh.values()}
+              restored=[]
+              for f in previous:
+                  t=date_heure(f.get('verifie_le'))
+                  if not valid(f) or not t or not timedelta(0)<=now-t<=timedelta(hours=48) or key(f) in fresh or key(f)[:3] in live: continue
+                  # Ne restaurer qu'en cas de collecte lacunaire de la ligue, pas un ancien horaire contredit.
+                  if f['ligue'] in live_leagues: continue
+                  if any(s['ligue']==f['ligue'] and {s['domicile'],s['exterieur']}=={f['domicile'],f['exterieur']} and date_heure(s.get('debut'))==date_heure(f['date']) for s in data['scores']): continue
+                  row={**f,'agenda_memorise':True}; fresh[key(f)]=row; restored.append(row)
+              data['agenda']=sorted(fresh.values(),key=lambda f:f['date']); data['agenda_v9']={'restaures':len(restored),'sauvegardes':len(fresh),'rencontres_restaurées':restored}
+              return {'type':'agenda_us_v9','date':data['date'],'matchs':data['agenda']}
+
+          def stats_fr_nba_v9(obj,score):
+              comp=(obj.get('header',{}).get('competitions') or [{}])[0]
+              if str(comp.get('id'))!=str(score.get('event_id')) or comp.get('status',{}).get('type',{}).get('completed') is not True: return []
+              rows=[]
+              for team in obj.get('boxscore',{}).get('players',[]):
+                  club=team.get('team',{}).get('displayName','')
+                  if normalise(nom_equipe('NBA',club)) not in {normalise(score[x]) for x in ('domicile','exterieur')}: continue
+                  for group in team.get('statistics',[]):
+                      labels=[str(k).upper() for k in group.get('labels',[])];
+                      for a in group.get('athletes',[]):
+                          name=FR_NAMES.get(normalise(a.get('athlete',{}).get('displayName','')))
+                          if not name: continue
+                          if a.get('didNotPlay') is True: rows.append({'joueur':name,'club':club,'joue':False}); continue
+                          vals=dict(zip(labels,a.get('stats',[]))); stats={k:entier(vals.get(k)) for k in ('PTS','REB','AST','BLK','STL')}
+                          if stats['PTS'] is not None: rows.append({'joueur':name,'club':club,'joue':True,'stats':{k:v for k,v in stats.items() if v is not None}})
+              return rows
+
+          def nba_fr_v9(data):
+              def one(s):
+                  try: return s,stats_fr_nba_v9(fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary',{'event':s['event_id']}),s),'ok'
+                  except Exception as e: return s,[],type(e).__name__
+              games=[s for s in data['scores'] if s['ligue']=='NBA' and s.get('event_id') and s.get('source')=='ESPN']
+              with ThreadPoolExecutor(max_workers=5) as pool: results=list(pool.map(one,games))
+              rows=[]
+              for s,players,statut in results:
+                  s['francais_nba']=players; rows.extend({**r,'event_id':s['event_id'],'date':s['debut'],'source':'ESPN feuille de match'} for r in players)
+                  if not s.get('wembanyama'):
+                      v=next((r for r in players if r['joueur']=='Victor Wembanyama'),None)
+                      if v: s['wembanyama']={'joue':v['joue'],**{l:v['stats'][k] for k,l in [('PTS','points'),('REB','rebonds'),('AST','passes'),('BLK','contres'),('STL','interceptions')] if k in v.get('stats',{})}}
+              data['francais_nba']=rows; DIAG_V9['nba_francais']={'feuilles_demandees':len(games),'reponses_ok':sum(st=='ok' for _,_,st in results),'joueurs':rows}
+
+          def francais_radio_v9(s):
+              phrases=[]
+              for r in s.get('francais_nba',[]):
+                  if r['joueur']=='Victor Wembanyama' or not r.get('joue'): continue
+                  p=r.get('stats',{}); vals=[f'{p[k]} {l}' for k,l in [('PTS','points'),('REB','rebonds'),('AST','passes décisives'),('BLK','contres'),('STL','interceptions')] if k in p and (p[k] or k=='PTS')]
+                  if vals: phrases.append(r['joueur']+' a enregistré '+', '.join(vals)+'.')
+              return ' '.join(phrases)
+
+          def actualites_secours_v9(data):
+              specs=[('NFL','Touchdown Actu','https://rss.acast.com/touchdown-actu-nfl-podcast'),('NHL','BPM Sports','https://bpmsports.ca/feed/'),('MLB','MLB.com','https://www.mlb.com/feeds/news/rss.xml')]
+              def rss(spec):
+                  lg,media,url=spec; out=[]
+                  try:
+                      r=get_retry(url,timeout=10); root=ET.fromstring(r.content)
+                      for item in root.findall('./channel/item')[:15]:
+                          try: dt=parsedate_to_datetime(item.findtext('pubDate',''))
+                          except (ValueError,TypeError): continue
+                          if not timedelta(0)<=now-dt<=timedelta(hours=24): continue
+                          title=item.findtext('title',''); desc=BeautifulSoup(item.findtext('description',''),'html.parser').get_text(' ',strip=True)
+                          a={'ligue':lg,'titre':title,'resume':desc[:550],'date':dt.isoformat(),'source':media,'url':item.findtext('link','') ,'type_source':'description RSS, pas transcription audio'}
+                          if news_eligible(a) and sujet_sport_us(lg,normalise(title+' '+desc)): out.append(a)
+                      return media,out,'ok'
+                  except Exception as e: return media,[],type(e).__name__
+              with ThreadPoolExecutor(max_workers=3) as pool:
+                  for media,rows,st in pool.map(rss,specs):
+                      DIAG_V9.setdefault('rss_secours',{})[media]={'statut':st,'articles':len(rows)}; data['actualites'].extend(rows)
+              for lg,q,media in [('MLS','site:mlssoccer.com (transfer OR contract OR signing OR coach) when:1d','MLS officiel'),('NHL','site:bpmsports.ca (Canadiens OR Rocket OR hockey) when:1d','BPM Sports'),('NFL','site:touchdownactu.com (Bills OR Bengals OR Vikings) when:1d','Touchdown Actu')]:
+                  try:
+                      r=get_retry('https://news.google.com/rss/search',params={'q':q,'hl':'fr-CA','gl':'CA','ceid':'CA:fr'},timeout=10); n=0
+                      for i in ET.fromstring(r.content).findall('./channel/item')[:12]:
+                          dt=parsedate_to_datetime(i.findtext('pubDate','')); title=i.findtext('title',''); src=i.findtext('source','')
+                          if not timedelta(0)<=now-dt<=timedelta(hours=24) or not src: continue
+                          a={'ligue':lg,'titre':title,'resume':'','date':dt.isoformat(),'source':src,'url':i.findtext('link','')}
+                          if news_eligible(a): data['actualites'].append(a); n+=1
+                      DIAG_V9.setdefault('recherche_medias',{})[media]=n
+                  except Exception as e: DIAG_V9.setdefault('recherche_medias',{})[media]=type(e).__name__
+              data['actualites']=list({(a['ligue'],normalise(a['titre'])):a for a in data['actualites']}.values())
+
+          # Le transfert est un fait sensible : seules les formulations dont chaque entité est explicite sont protégées.
+          TRANSFERT_RE=r'\b(?:trade[ds]?|trading|echange\w*|cede\w*|acqui[rt]\w*|transfert\w*|recrut\w*|signing|signed|signe\w*)\b'
+          def faits_news_v9(key,s):
+              out=[]
+              for a in s.get('actualites',[]):
+                  t=a.get('titre',''); body=a.get('resume',''); n=normalise(t+' '+body); src=a.get('source','')
+                  if not src or not body: continue
+                  # Forme ESPN : "The Rangers acquired center Ryan McLeod from Buffalo, which got back defenseman Braden Schneider in return."
+                  if key=='NHL' and src=='ESPN':
+                      m=re.fullmatch(r'The (.+?) acquired (?:center|centre|defenseman|defenceman|forward|winger|goaltender) (.+?) from (.+?), which got back (?:center|centre|defenseman|defenceman|forward|winger|goaltender) (.+?) in return\.?',body.strip())
+                      if m and all(re.fullmatch(r"[A-Z][A-Za-z .’'\-]+",x) for x in m.groups()):
+                          dest,p,orig,q=m.groups(); dest={'Rangers':'les Rangers de New York','Sabres':'les Sabres de Buffalo'}.get(dest,dest); orig={'Buffalo':'les Sabres de Buffalo','New York':'New York'}.get(orig,orig); out.append((f'Selon ESPN, {dest} obtiennent {p} en provenance de {orig}, qui reçoivent {q} en échange.',(normalise(p).split()[-1],normalise(q).split()[-1])))
+                  if key=='MLS' and src=='ESPN' and re.search(r'\bremains in negotiations with Luis Suarez over a contract extension\b',body,re.I) and 'inter miami' in n:
+                      out.append(('Selon ESPN, l’Inter Miami poursuit ses négociations avec Luis Suárez pour une prolongation de contrat.',('suarez',)))
+                  if key=='NFL' and src=='ESPN' and 'josh allen' in n and 'lambeau field' in n and 'rookie' in n and ('bills' in n and 'packers' in n):
+                      out.append(('Selon ESPN, Josh Allen retrouvera le Lambeau Field pour la première fois depuis sa saison de débutant, lors du déplacement des Bills à Green Bay.',('josh allen', 'lambeau')))
+                  if key=='NFL' and src=='ESPN' and 'mahomes' in n and 'burrow' in n and 'defenses' in n and 'run games' in n:
+                      out.append(('ESPN souligne que les défenses et le jeu au sol pourraient peser dans le duel entre les Bengals et les Chiefs.',('bengals','chiefs','defens')))
+                  if key=='MLB' and src=='ESPN' and 'twelve democratic members' in n and 'letter' in n and 'manfred' in n:
+                      out.append(('Selon ESPN, douze élus démocrates de la Chambre des représentants ont écrit au commissaire Rob Manfred au sujet du lock-out.',('manfred','lettre|ecrit')))
+              return out
+
+          def series_v9(detail):
+              text=detail.get('resume',''); out=[]
+              patterns=[(r'\bwon their (\w+) straight(?: games?)?\b','victoires consécutives'),(r'\bextended their winning streak to (\w+)(?: games?)?\b','victoires consécutives'),(r'\btheir (\w+) straight (?:victory|win)\b','victoires consécutives'),(r'\btheir (\w+) straight loss\b','défaites consécutives')]
+              numbers=dict(zip('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen'.split(),range(1,16))); numbers.update(dict(zip('first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth'.split(),range(1,13))))
+              for pat,label in patterns:
+                  m=re.search(pat,text,re.I)
+                  if m:
+                      n=int(m[1]) if m[1].isdigit() else numbers.get(m[1].lower())
+                      if n and n>=3: out.append(f'{n} {label}')
+              return out
+
+
+
+          def integrer_performances_v9(key,s):
+              s['faits_integres_v9']=[]
+              if key not in ('NBA','NHL'): return
+              def nom(n): return normalise(nom_equipe(key,n)).replace('canadiens de montreal','montreal canadiens').strip()
+              details={}
+              for d in s['details']:
+                  names=d.get('match','').split(' at ')
+                  if len(names)==2: details[frozenset(map(nom,names))]=d
+              # Each deterministic performance is attached to one uniquely identified match.
+              candidates=stats_protegees_us(key,s)
+              for score in s['scores']:
+                  score['complements_v9']=[]
+                  d=details.get(frozenset((nom(score['domicile']),nom(score['exterieur']))))
+                  if not d: continue
+                  # When a full box score is unavailable, explicit leaders still prove partial stats (not absences).
+                  if key=='NBA':
+                      fr={r['joueur']:r for r in score.get('francais_nba',[])}
+                      partial={}
+                      for item in d.get('leaders',[]):
+                          if len(item)!=3: continue
+                          n,stat,v=item; name=FR_NAMES.get(normalise(n)); k={'points':'PTS','rebounds':'REB','assists':'AST'}.get(stat)
+                          if name and name!='Victor Wembanyama' and name not in fr and k and str(v).isdigit(): partial.setdefault(name,{})[k]=int(v)
+                      if partial: score['francais_nba']=list(fr.values())+[{'joueur':name,'joue':True,'stats':st,'source':'ESPN leaders, données partielles'} for name,st in partial.items()]
+                  names={normalise(x[0]) for x in d.get('leaders',[]) if len(x)==3 and x[0]}
+                  for p,anchors in candidates:
+                      # Un nom complet est indispensable (Connor McDavid et Kyle Connor ne sont pas interchangeables).
+                      player=re.split(r' (?:inscrit|termine|realise|a signe) ',normalise(p),maxsplit=1)[0]
+                      if player not in names and not re.search(r'\b'+re.escape(player)+r'\b',normalise(d.get('resume',''))): continue
+                      if p in s['faits_integres_v9']: continue
+                      if any(normalise(r['joueur']).split()[-1] in anchors for r in score.get('francais_nba',[])): s['faits_integres_v9'].append(p); continue
+                      score['complements_v9'].append(p); s['faits_integres_v9'].append(p)
+                  for series in series_v9(d):
+                      if score['a']==score['b']: continue
+                      loser=score['domicile'] if score['a']<score['b'] else score['exterieur']; winner=score['domicile'] if score['a']>score['b'] else score['exterieur']
+                      club=loser if 'défaites' in series else winner
+                      # The recap must explicitly mention that team, otherwise skip.
+                      if not any(re.search(r'\b'+re.escape(alias)+r'\b',normalise(d.get('resume',''))) for alias in aliases_reaction(key,club)): continue
+                      phrase=club+' : '+series+'.'
+                      score['complements_v9'].append(phrase); s['faits_integres_v9'].append(phrase)
+
           if __name__ == '__main__':
               from google import genai
-              print('VERSION 3 - REVISION EDITORIALE 8 ACTIVE',flush=True)
+              print('IDENTITE DU PROGRAMME',json.dumps(IDENTITE_US,ensure_ascii=False),flush=True)
+              if os.environ.get('GITHUB_ACTIONS')=='true' and IDENTITE_US['depot']!='guillaumesimorre09-jpg/reveil-sports-us': raise RuntimeError('Dépôt incorrect : génération US interdite')
               data=compact(collect())
               sources_secours_us(data)
+              actualites_secours_v9(data)
+              nba_fr_v9(data)
+              agenda_memo=agenda_v9(data)
+              data.update(IDENTITE_US)
+              data['diagnostic_v9']=DIAG_V9
+              data['diagnostic_sources_sportives'].update(IDENTITE_US)
+              Path('diagnostic-sources-sportives.json').write_text(json.dumps(data['diagnostic_sources_sportives'],ensure_ascii=False,indent=2),encoding='utf-8')
               data['joueurs_fr'], erreurs_joueurs=collecte_joueurs_fr()
               data['erreurs'].extend(erreurs_joueurs)
               for name,lg,field in [('Alexandre Texier','NHL','texier'),('Victor Wembanyama','NBA','wembanyama')]:
@@ -2738,7 +2984,7 @@ jobs:
               hist=historique_us(data['date'])
               data['actualites']=[a for a in data['actualites'] if not any(r['date']<data['date'] and meme_sujet_us(a['titre'],r['texte']) for r in hist)]
               Path('donnees-compactes.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
-              Path('rapport-us.txt').write_text(json.dumps({k:data[k] for k in ('date','date_resultats','fenetre_resultats','scores','classements','leaders_championnats','reactions_favoris','agenda','combats_ufc','erreurs')},ensure_ascii=False,indent=2),encoding='utf-8')
+              Path('rapport-us.txt').write_text(json.dumps({**IDENTITE_US,**{k:data[k] for k in ('date','date_resultats','fenetre_resultats','scores','classements','leaders_championnats','reactions_favoris','agenda','combats_ufc','erreurs','agenda_v9','diagnostic_v9')}},ensure_ascii=False,indent=2),encoding='utf-8')
               print('Données compactes :',Path('donnees-compactes.json').stat().st_size,'octets',flush=True)
               client=genai.Client(http_options={'api_version':'v1beta'})
               traduire_reactions(client,data.get('reactions_favoris',[]))
@@ -2750,12 +2996,13 @@ jobs:
               texte,audit=assembler_sections(sections,commentaires,paires,intro)
               Path('controle-editorial-us.json').write_text(json.dumps({'mode':mode,'joueurs_fr':data['joueurs_fr'],'historique_30j_entrees':len(hist),'diagnostic_joueurs':PLAYER_DIAG,'diagnostic_medias':MEDIA_DIAG,'rubriques':audit,'leaders_championnats':data.get('leaders_championnats',[]),'reactions_favoris':data.get('reactions_favoris',[]),'reactions_diffusables':sum(r.get('langue')!='en' or bool(r.get('citation_fr')) for r in data.get('reactions_favoris',[])),'performances_wembanyama':[s['wembanyama'] for s in data['scores'] if s.get('wembanyama')],'performances_texier':[s['texier'] for s in data['scores'] if s.get('texier')],'mots':len(texte.split()),'ufc_methodes_manquantes':[b['combattants'] for b in data['combats_ufc'] if not b.get('methode') or b.get('methode_provisoire') or b['methode'] in ('par décision','par KO ou KO technique')],'ufc_methodes_officielles':sum(bool(b.get('source_methode_officielle')) for b in data['combats_ufc']),'controle_classements':data.get('controle_classements',[]),'classements_manquants':[c for c,(lg,_) in FAVORIS.items() if any(s['ligue']==lg for s in data['scores']+data['agenda']) and not any(r['club']==c and r.get('rang_verifie') for r in data['classements'])]},ensure_ascii=False,indent=2),encoding='utf-8')
               if data['erreurs']: print('Collecte partielle :',data['erreurs'],flush=True)
+              if not texte.startswith('Bonjour et bienvenue dans Le Réveil Sports US') or 'Bienvenue dans Le Réveil Sports France' in texte: raise RuntimeError('Journal incompatible avec la version US')
               Path('journal.txt').write_text(texte,encoding='utf-8')
               for section in sections.values():
                   for phrase in section.get('commentaires_diffuses',[]):
                       if not any(meme_sujet_us(phrase,r['texte']) for r in hist): hist.append({'date':data['date'],'texte':phrase})
-              HIST_US.write_text(json.dumps(hist+[{'type':'rangs_us_v8','date':data['date'],'valeurs':{**(RANGS_AVANT_US or {}),**RANGS_APRES_US}}],ensure_ascii=False,indent=2),encoding='utf-8')
-              cp=Path('controle-editorial-us.json'); control=json.loads(cp.read_text()); control['favoris_avec_sources_non_cites']=[c for c,(lg,_) in FAVORIS.items() if lg in sections and any(a.get('club')==c for a in data['actualites']) and not any(any(re.search(r'\b'+re.escape(alias)+r'\b',normalise(p)) for alias in aliases_reaction(lg,c)) for p in sections[lg].get('commentaires_diffuses',[]) if lg in sections)]; control['classements_inchanges_non_diffuses']=RANGS_INCHANGES_US; control['historique_persistance']={'entrees_restaurées':control['historique_30j_entrees'],'entrees_sauvegardées':len(hist),'date_plus_ancienne':min((r['date'] for r in hist),default=None),'jours_couverts':len({r['date'] for r in hist}),'fichier_relu':len(historique_us(data['date']))}; cp.write_text(json.dumps(control,ensure_ascii=False,indent=2),encoding='utf-8')
+              HIST_US.write_text(json.dumps(hist+[{'type':'rangs_us_v8','date':data['date'],'valeurs':{**(RANGS_AVANT_US or {}),**RANGS_APRES_US}},agenda_memo],ensure_ascii=False,indent=2),encoding='utf-8')
+              cp=Path('controle-editorial-us.json'); control=json.loads(cp.read_text()); control.update(IDENTITE_US); control['agenda_v9']=data['agenda_v9']; control['diagnostic_v9']=DIAG_V9; control['favoris_avec_sources_non_cites']=[c for c,(lg,_) in FAVORIS.items() if lg in sections and any(a.get('club')==c for a in data['actualites']) and not any(any(re.search(r'\b'+re.escape(alias)+r'\b',normalise(p)) for alias in aliases_reaction(lg,c)) for p in sections[lg].get('commentaires_diffuses',[]) if lg in sections)]; control['classements_inchanges_non_diffuses']=RANGS_INCHANGES_US; control['historique_persistance']={'entrees_restaurées':control['historique_30j_entrees'],'entrees_sauvegardées':len(hist),'date_plus_ancienne':min((r['date'] for r in hist),default=None),'jours_couverts':len({r['date'] for r in hist}),'fichier_relu':len(historique_us(data['date']))}; cp.write_text(json.dumps(control,ensure_ascii=False,indent=2),encoding='utf-8')
               for tentative in range(3):
                   try:
                       interaction=client.interactions.create(model='gemini-3.8-flash-tts',input=[{'type':'user_input','content':[{'type':'text','text':texte,'annotations':[{'type':'speech_metadata','style':'Animateur radio sportif français, chaleureux, naturel, dynamique, enthousiaste, avec des pauses et des intonations variées, sans exagération. Prononce les noms propres et les clubs anglophones naturellement, articule les scores, évite le ton mécanique de lecture de liste.'}]}]}],response_format={'type':'audio'},generation_config={'speech_config':[{'voice':'Charon'}]})
