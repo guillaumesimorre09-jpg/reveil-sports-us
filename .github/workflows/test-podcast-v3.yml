@@ -37,6 +37,77 @@ jobs:
               gh run download "$run" --repo "${{ github.repository }}" -n Historique-US-30j -D . && [ -s historique-actualites-us.json ] && break
             done
           fi
+      - name: Préparer les sources sportives de secours
+        run: |
+          cat > sources_sportives.py <<'PY'
+          import json, re, unicodedata, concurrent.futures
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+          import requests
+          from bs4 import BeautifulSoup
+          PARIS=ZoneInfo('Europe/Paris')
+          def norm(s):
+              return ' '.join(re.findall(r'[a-z0-9]+',unicodedata.normalize('NFKD',str(s).lower()).encode('ascii','ignore').decode()))
+          FR={('rugby','france','top 14'):'Top 14',('rugby','france','pro d2'):'Pro D2',('rugby','france','nationale'):'Nationale',('rugby','europe','champions cup'):'Champions Cup',('rugby','europe','european rugby champions cup'):'Champions Cup',('rugby','europe','challenge cup'):'Challenge Cup',('rugby','europe','european rugby challenge cup'):'Challenge Cup',('basketball','france','pro a'):'Basketball, Betclic Elite',('basketball','france','betclic elite'):'Basketball, Betclic Elite',('basketball','international','euroleague'):'Basketball, Euroligue',('basketball','europe','euroleague'):'Basketball, Euroligue',('basketball','international','eurocup'):'Basketball, EuroCup',('ice-hockey','france','ligue magnus'):'Hockey, Magnus',('handball','france','starligue'):'Handball, StarLigue',('handball','france','lnh division 1'):'Handball, StarLigue'}
+          US={('ice-hockey','usa','nhl'):'NHL',('ice-hockey','usa','ahl'):'AHL',('ice-hockey','usa','echl'):'ECHL',('ice-hockey','canada','qmjhl'):'LHJMQ',('ice-hockey','canada','pwhl'):'LPHF',('ice-hockey','usa','pwhl'):'LPHF',('basketball','usa','nba'):'NBA',('american-football','usa','nfl'):'NFL',('american-football','canada','cfl'):'LCF',('baseball','usa','mlb'):'MLB',('football','usa','mls'):'MLS',('football','usa','major league soccer'):'MLS'}
+          COUNTRIES={'usa':'usa','united states':'usa','etats unis':'usa','france':'france','canada':'canada','europe':'europe','international':'international','world':'international'}
+          NATIONS={'france':'France','hungary':'Hongrie','hongrie':'Hongrie','poland':'Pologne','pologne':'Pologne','ukraine':'Ukraine','italy':'Italie','italie':'Italie','slovenia':'Slovénie','slovenie':'Slovénie','norway':'Norvège','norvege':'Norvège','denmark':'Danemark','denmark':'Danemark','austria':'Autriche','germany':'Allemagne','switzerland':'Suisse','latvia':'Lettonie','slovakia':'Slovaquie','finland':'Finlande','sweden':'Suède','czechia':'Tchéquie','czech republic':'Tchéquie','great britain':'Grande-Bretagne','kazakhstan':'Kazakhstan','romania':'Roumanie','japan':'Japon','south korea':'Corée du Sud','canada':'Canada','usa':'États-Unis'}
+          def parse_event(e,sport,region):
+              try:
+                  t=e['tournament']; u=t.get('uniqueTournament') or t; c=COUNTRIES.get(norm(t.get('category',{}).get('name','')),norm(t.get('category',{}).get('name',''))); name=norm(u.get('name',''))
+                  h=e['homeTeam']['name']; a=e['awayTeam']['name']; dt=datetime.fromtimestamp(e['startTimestamp'],PARIS); st=e['status']['type']
+                  league=(FR if region=='fr' else US).get((sport,c,name))
+                  if region=='fr' and sport=='ice-hockey' and c=='international' and norm(h) in NATIONS and norm(a) in NATIONS and 'france' in (norm(h),norm(a)) and not re.search(r'women|u18|u20|junior|female|feminin',name):
+                      # Ne retenir que les compétitions explicitement seniors masculines ou amicales internationales.
+                      if re.search(r'world championship|international friendly|international games|euro hockey|european cup of nations|olympic',name):
+                          league='Hockey, équipe de France'; h=NATIONS[norm(h)]; a=NATIONS[norm(a)]
+                  if not league or st not in ('finished','notstarted'): return None
+                  if region=='fr' and 'Euroligue' in league and not any(norm(x) in ('paris','paris basketball','asvel','asvel lyon villeurbanne','ldlc asvel lyon villeurbanne','lyon villeurbanne','monaco','as monaco','as monaco basket') for x in (h,a)): return None
+                  r={'ligue':league,'domicile':h,'exterieur':a,'date':dt.isoformat(),'statut':st,'source':'Sofascore','id_source':str(e['id'])}
+                  if st=='finished':
+                      # Le score final doit être fourni explicitement, jamais reconstruit.
+                      x=e.get('homeScore',{}).get('current'); y=e.get('awayScore',{}).get('current')
+                      if type(x)!=int or type(y)!=int or min(x,y)<0 or (x==y==0 and league!='MLS'): return None
+                      r.update(a=x,b=y)
+                  return r
+              except (KeyError,ValueError,TypeError,OverflowError,AttributeError): return None
+
+          def probe(item):
+              source,sport,url,day=item; d={'source':source,'sport':sport,'url':url,'date':day,'evenements':0,'statut':'erreur'}; rows=[]
+              try:
+                  r=requests.get(url,timeout=(6,12),headers={'User-Agent':'ReveilSports/1.0 (verification de resultats sportifs)','Accept':'application/json' if source=='Sofascore API' else 'text/html'})
+                  d.update(http=r.status_code,octets=len(r.content),type_contenu=r.headers.get('Content-Type',''))
+                  if r.status_code!=200: d['statut']='HTTP '+str(r.status_code); return d,rows
+                  if source=='Sofascore API':
+                      obj=r.json(); rows=obj.get('events') if isinstance(obj,dict) else None
+                      if not isinstance(rows,list): d['statut']='JSON sans liste events'; return d,[]
+                      d.update(statut='JSON exploitable' if rows else 'JSON valide, aucun événement',evenements=len(rows)); return d,rows
+                  soup=BeautifulSoup(r.text,'html.parser')
+                  # Un HTML accessible ne démontre ni les scores ni leurs dates.
+                  d.update(statut='HTML accessible, données non validées',indices_matchs=len(soup.select('.event__match, [data-event-id]')))
+              except Exception as e: d['statut']=type(e).__name__
+              return d,[]
+
+          def collect_sources(region, now):
+              sports={'rugby':'rugby-union','ice-hockey':'hockey','basketball':'basketball','handball':'handball'} if region=='fr' else {'ice-hockey':'hockey','basketball':'basketball','american-football':'american-football','baseball':'baseball','football':'football'}
+              day=now.astimezone(PARIS).date(); jobs=[]
+              for sport,slug in sports.items():
+                  jobs.append(('Flashscore',sport,'https://www.flashscore.com/'+slug+'/',str(day)))
+                  jobs.append(('Sofascore web',sport,'https://www.sofascore.com/'+sport,str(day)))
+                  for offset in (-1,0,1):
+                      date=str(day+timedelta(days=offset)); jobs.append(('Sofascore API',sport,'https://api.sofascore.com/api/v1/sport/'+sport+'/scheduled-events/'+date,date))
+              diagnostics=[]; rows={}
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  for job,(d,events) in zip(jobs,pool.map(probe,jobs)):
+                      accepted=[x for e in events if (x:=parse_event(e,job[1],region))]; d['evenements_cibles']=len(accepted); diagnostics.append(d)
+                      for x in accepted: rows[x['id_source']]=x
+              return {'environnement':'GitHub Actions' if __import__('os').environ.get('GITHUB_ACTIONS')=='true' else 'local','collecte':now.isoformat(),'sources':diagnostics,'evenements':list(rows.values()),'integrations':[]}
+
+          def save(diag):
+              Path('diagnostic-sources-sportives.json').write_text(json.dumps(diag,ensure_ascii=False,indent=2),encoding='utf-8')
+              print('Flashscore / Sofascore:',[(x['source'],x['sport'],x['statut'],x.get('evenements_cibles')) for x in diag['sources']],flush=True)
+          PY
       - name: Generer le podcast V3
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -2454,10 +2525,25 @@ jobs:
                       print('Classement Lions secondaire indisponible :',type(e).__name__,flush=True)
               return None
 
+          def sources_secours_us(data):
+              import sources_sportives as ss
+              diag=ss.collect_sources('us',now); scores=data['scores']; agenda=data['agenda']
+              existing_scores={s['ligue'] for s in scores}; existing_agenda={(f['ligue'],str(f['date'])[:10]) for f in agenda}
+              for e in diag['evenements']:
+                  dt=datetime.fromisoformat(e['date']); lg=e['ligue']; h=e['domicile']; a=e['exterieur']
+                  # MLS : le score seul ne distingue pas les tirs au but, ne pas intégrer de résultat de secours.
+                  if e['statut']=='finished' and lg!='MLS' and resultat_nuit(dt) and lg not in existing_scores and e['a']!=e['b']:
+                      s=score_obj(lg,h,a,e['a'],e['b']);
+                      if s: s.update(date=str(dt.date()),debut=dt.isoformat(),source='Sofascore'); scores.append(s); diag['integrations'].append(e)
+                  elif e['statut']=='notstarted' and dt>=now and (lg,str(dt.date())) not in existing_agenda:
+                      f=fixture(lg,h,a,dt)
+                      if f: f['source']='Sofascore'; agenda.append(f); diag['integrations'].append(e)
+              data['diagnostic_sources_sportives']=diag; ss.save(diag)
           if __name__ == '__main__':
               from google import genai
               print('VERSION 3 - REVISION EDITORIALE 6 ACTIVE',flush=True)
               data=compact(collect())
+              sources_secours_us(data)
               data['joueurs_fr'], erreurs_joueurs=collecte_joueurs_fr()
               data['erreurs'].extend(erreurs_joueurs)
               for name,lg,field in [('Alexandre Texier','NHL','texier'),('Victor Wembanyama','NBA','wembanyama')]:
@@ -2527,5 +2613,6 @@ jobs:
             rapport-us.txt
             controle-editorial-us.json
             episode.mp3
+            diagnostic-sources-sportives.json
             historique-actualites-us.json
           retention-days: 7
