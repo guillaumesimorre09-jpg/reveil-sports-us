@@ -16,7 +16,7 @@ jobs:
         run: |
           test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V10"; exit 1; }
       - name: Installer Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Installer les outils
@@ -25,7 +25,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
       - name: Restaurer historique editorial US
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: historique-actualites-us.json
           key: us-actualites-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -3476,20 +3476,20 @@ jobs:
           PY
       - name: Sauvegarder historique editorial US
         if: success()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: historique-actualites-us.json
           key: us-actualites-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Archiver historique editorial 30 jours
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Historique-US-30j
           path: historique-actualites-us.json
           retention-days: 30
       - name: Enregistrer les fichiers V3
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Podcast-V3
           path: |
