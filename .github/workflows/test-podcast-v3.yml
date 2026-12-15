@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Vérifier le dépôt US
         run: |
-          test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V11"; exit 1; }
+          test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V11.1"; exit 1; }
       - name: Installer Python
         uses: actions/setup-python@v6
         with:
@@ -1942,6 +1942,8 @@ jobs:
                       if league=='MLS' and a==b and ('tirs_au_but_domicile' in s or s.get('tirs_au_but_non_confirmes')): pass
                       elif re.search(r'\bso\b|shootout',status): phrase+=' aux tirs au but'
                       elif re.search(r'\bot\b|\d+ot\b|overtime|extra time',status): phrase+=' après prolongation'
+                      mtl=montreal_radio_v111(s.get('montreal_v111')) if mtl_match_v111(s) else ''
+                      if mtl: phrase+='. '+mtl.rstrip('.')
                       stats=wembanyama_radio(s.get('wembanyama'))
                       if stats: phrase+='. '+stats.rstrip('.')
                       texier=texier_radio(s.get('texier'))
@@ -1954,6 +1956,7 @@ jobs:
                                   quote=r.get('citation_fr') if r.get('langue')=='en' else r.get('citation')
                                   if quote: phrase+=f'. Après la rencontre, {r["source"]} rapporte la réaction de {r["intervenant"]} : « {quote} »'
                       extras=s.get('complements_v9',[])
+                      if mtl_match_v111(s): extras=filtre_mtl_complements_v111(s,extras)
                       if extras: phrase+='. '+' '.join(x.rstrip('.')+'.' for x in extras).rstrip('.')
                       francais=francais_radio_v9(s)
                       if francais: phrase+='. '+francais.rstrip('.')
@@ -2767,7 +2770,7 @@ jobs:
               data['diagnostic_sources_sportives']=diag; ss.save(diag)
           # V9 : contrôles et sauvegarde des rendez-vous, compléments déterministes.
           import os
-          IDENTITE_US={'version_programme':'US V11','depot':os.environ.get('GITHUB_REPOSITORY','local'),'commit':os.environ.get('GITHUB_SHA','local'),'run_id':os.environ.get('GITHUB_RUN_ID','local')}
+          IDENTITE_US={'version_programme':'US V11.1','depot':os.environ.get('GITHUB_REPOSITORY','local'),'commit':os.environ.get('GITHUB_SHA','local'),'run_id':os.environ.get('GITHUB_RUN_ID','local')}
           RANGS_CONFERENCES_US={}
           DIAG_V9={}
           # Liste de veille : pas une affirmation de présence dans les effectifs du jour.
@@ -3391,7 +3394,7 @@ jobs:
               far=[f for s in sections.values() for f in s['agenda'] if not agenda_diffusable_v10(f,data['date'])]
               ranking_missing=[lg for lg,s in sections.items() if s.get('classement_radio_v10','').strip() and ('Au classement, '+grammaire_v10(s['classement_radio_v10'])[0].lower()+grammaire_v10(s['classement_radio_v10'])[1:]) not in texte]
               indirect_missing=[r.get('titre') for r in data.get('reactions_favoris',[]) if r.get('indirecte') and grammaire_v10(r.get('texte_indirect','')) not in texte]
-              if missing or far or ranking_missing or indirect_missing: raise RuntimeError('Contrôle US V11 : score, classement, agenda ou réaction incohérent')
+              if missing or far or ranking_missing or indirect_missing: raise RuntimeError('Contrôle US V11.1 : score, classement, agenda ou réaction incohérent')
               return {'scores_attendus':len(data['scores']),'scores_non_retrouves':missing,'agenda_hors_fenetre':len(far),'blocs_classement_absents':ranking_missing,'divisions':data.get('diagnostic_divisions_v10',{}),'couverture_divisions':'partielle' if any(d.get('divisions_manquantes') or d.get('favoris_manquants') for d in data.get('diagnostic_divisions_v10',{}).values()) else 'complete pour les ligues interrogées','actualites_ecartees':data.get('actualites_ecartees_v10',[])}
 
 
@@ -3426,7 +3429,7 @@ jobs:
                       if score_key(sc) in seen: break
               data['reactions_secours_v10']=len(recovered)
 
-          # --- US V11 : corrections ciblées, sans modifier la publication ni les suivis ---
+          # --- US V11.1 : corrections ciblées, sans modifier la publication ni les suivis ---
           # Les tableaux ESPN peuvent employer UTAH (scoreboard du 15 décembre) plutôt que UTA.
           DIV_MAP['NBA']['division Nord-Ouest'] += ' UTAH'
 
@@ -3683,12 +3686,206 @@ jobs:
               return rows
 
 
+          # --- US V11.1 : compte rendu officiel détaillé des Canadiens ---
+          def mtl_match_v111(sc):
+              return sc.get('ligue')=='NHL' and any(club_id('NHL',sc.get(k,''))=='Canadiens de Montréal' for k in ('domicile','exterieur'))
+
+          def mtl_identite_v111(obj,sc,gid):
+              if str(obj.get('id'))!=str(gid) or obj.get('gameState') not in ('OFF','FINAL'): return False
+              dt=date_heure(obj.get('startTimeUTC'))
+              if not dt or dt!=date_heure(sc.get('debut')) or not resultat_nuit(dt): return False
+              for side,team,ab,pts in [('homeTeam','domicile','abrev_domicile','a'),('awayTeam','exterieur','abrev_exterieur','b')]:
+                  t=obj.get(side,{})
+                  if entier(t.get('score'))!=sc[pts]: return False
+                  official=t.get('abbrev','')
+                  if club_id('NHL',sc[team])=='Canadiens de Montréal':
+                      if official!='MTL': return False
+                  else:
+                      # Comparer l'identité de l'adversaire et non le score seul.
+                      alias={'NJ':'NJD','TB':'TBL','SJ':'SJS','LA':'LAK','WSH':'WSH','UTA':'UTA'}
+                      a=str(sc.get(ab,'')).upper(); b=str(official).upper()
+                      full=' '.join(t.get(k,{}).get('default','') for k in ('placeName','commonName') if isinstance(t.get(k),dict)).strip()
+                      if not ((a and b and alias.get(a,a)==alias.get(b,b)) or (full and normalise(full)==normalise(sc[team]))): return False
+              return True
+
+          def mtl_nom_v111(row):
+              def val(x): return str(x.get('default','') if isinstance(x,dict) else x or '').strip()
+              first,last=val(row.get('firstName')),val(row.get('lastName'))
+              return ' '.join((first,last)).strip() if first and last else val(row.get('name'))
+
+          def mtl_details_v111(sc,box,landing,gid,profil=None):
+              if not mtl_identite_v111(box,sc,gid): raise ValueError('identité ou score officiel non concordant')
+              side='homeTeam' if box['homeTeam'].get('abbrev')=='MTL' else 'awayTeam'
+              other='awayTeam' if side=='homeTeam' else 'homeTeam'
+              goals=entier(box[side]['score']); against=entier(box[other]['score'])
+              so=box.get('gameOutcome',{}).get('lastPeriodType')=='SO' or re.search(r'\bso\b|shootout',normalise(sc.get('statut','')))
+              expected=goals-int(bool(so) and goals>against)
+              expected_against=against-int(bool(so) and against>goals)
+              roster=box.get('playerByGameStats',{}).get(side,{})
+              skaters={str(r['playerId']):r for r in roster.get('forwards',[])+roster.get('defense',[]) if str(r.get('playerId','')).isdigit()}
+              out={'match_nhl':str(gid),'source':'NHL Gamecenter officiel','url_buts':f'https://api-web.nhle.com/v1/gamecenter/{gid}/landing','url_gardiens':f'https://api-web.nhle.com/v1/gamecenter/{gid}/boxscore','buts_attendus':expected,'buts':[],'buteurs':[],'passeurs':[],'gardiens':[],'detail_buts_verifie':False,'bilan_buts_verifie':False,'gardiens_verifies':False,'erreurs':[]}
+              participants={**skaters,**{str(r['playerId']):r for r in roster.get('goalies',[]) if str(r.get('playerId','')).isdigit() and str(r.get('toi','')) not in ('0:00','00:00','')}}
+              names={k:mtl_nom_v111(r) for k,r in participants.items()}
+              def nom(row,pid):
+                  n=mtl_nom_v111(row) or names.get(pid,'')
+                  # Le résumé contient normalement prénom/nom. Pour les initiales de la
+                  # feuille de match, demander le profil du même joueur, jamais une recherche par nom.
+                  if profil and (not n or re.match(r'^\w\.',n)):
+                      try:
+                          p=profil(pid)
+                          if str(p.get('playerId'))==pid: n=mtl_nom_v111(p) or n
+                      except Exception: pass
+                  if n: names[pid]=n
+                  return n
+              # Les tirs au but ne sont pas des buts ni des aides au bilan individuel.
+              if mtl_identite_v111(landing,sc,gid):
+                  try:
+                      periods=landing.get('summary',{}).get('scoring')
+                      if not isinstance(periods,list): raise ValueError('résumé des buts absent')
+                      gc={k:0 for k in participants}; ac=gc.copy(); events=[]
+                      for period in periods:
+                          if period.get('periodDescriptor',{}).get('periodType')=='SO': continue
+                          if not isinstance(period.get('goals'),list): raise ValueError('période incomplète')
+                          for g in period['goals']:
+                              t=g.get('teamAbbrev'); t=t.get('default') if isinstance(t,dict) else t
+                              if t!= 'MTL':
+                                  if t!=box[other].get('abbrev'): raise ValueError('équipe du but indéterminée')
+                                  continue
+                              pid=str(g.get('playerId','')); assists=g.get('assists')
+                              if pid not in participants or not isinstance(assists,list) or len(assists)>2: raise ValueError('buteur ou aides non confirmés')
+                              scorer=nom(g,pid); aids=[]; seen={pid}
+                              if not scorer: raise ValueError('nom du buteur absent')
+                              gc[pid]+=1
+                              for a in assists:
+                                  aid=str(a.get('playerId',''))
+                                  if aid not in participants or aid in seen: raise ValueError('passeur non confirmé')
+                                  seen.add(aid); name=nom(a,aid)
+                                  if not name: raise ValueError('nom du passeur absent')
+                                  ac[aid]+=1; aids.append({'id':aid,'nom':name})
+                              events.append({'buteur_id':pid,'buteur':scorer,'passes':aids})
+                      if len(events)!=expected or any(gc[k]!=entier(r.get('goals')) or ac[k]!=entier(r.get('assists')) for k,r in skaters.items()): raise ValueError('buts ou aides différents de la feuille officielle')
+                      if not skaters: raise ValueError('effectif absent')
+                      out['buts']=events; out['detail_buts_verifie']=True
+                      # Un gardien peut aussi marquer ou obtenir une aide : le résumé officiel
+                      # identifie ces cas, même si sa ligne de gardien ne donne pas les aides.
+                      out['buteurs']=[{'id':k,'nom':names[k],'buts':v} for k,v in gc.items() if v]
+                      out['passeurs']=[{'id':k,'nom':names[k],'passes':v} for k,v in ac.items() if v]
+                      out['bilan_buts_verifie']=True
+                  except (ValueError,TypeError,KeyError) as e: out['erreurs'].append(str(e))
+              else: out['erreurs'].append('résumé officiel indisponible ou non concordant')
+              # Secours agrégé : ne jamais attribuer une passe à un but sans résumé validé.
+              if not out['detail_buts_verifie'] and skaters and all(entier(r.get('goals')) is not None and entier(r.get('assists')) is not None for r in skaters.values()) and sum(entier(r['goals']) for r in skaters.values())==expected:
+                  for pid,r in skaters.items():
+                      if not (entier(r['goals']) or entier(r['assists'])): continue
+                      n=names.get(pid) if out['detail_buts_verifie'] else nom(r,pid)
+                      if not n: break
+                      if entier(r['goals']): out['buteurs'].append({'id':pid,'nom':n,'buts':entier(r['goals'])})
+                      if entier(r['assists']): out['passeurs'].append({'id':pid,'nom':n,'passes':entier(r['assists'])})
+                  else: out['bilan_buts_verifie']=True
+              if not out['bilan_buts_verifie']:
+                  out['buteurs']=[]; out['passeurs']=[]; out['erreurs'].append('bilan individuel incomplet')
+              # Tous les gardiens qui ont joué, y compris en cas de remplacement.
+              active=[]; incomplete=False
+              for g in roster.get('goalies',[]):
+                  toi=str(g.get('toi',''))
+                  if toi in ('0:00','00:00'): continue
+                  pid=str(g.get('playerId','')); name=nom(g,pid) if pid.isdigit() else ''
+                  m=re.fullmatch(r'(\d+)\s*/\s*(\d+)',str(g.get('saveShotsAgainst','')))
+                  saves,shots=(int(m[1]),int(m[2])) if m else (entier(g.get('saves')),entier(g.get('shotsAgainst')))
+                  ga=entier(g.get('goalsAgainst'))
+                  if not (name and re.fullmatch(r'\d{1,3}:[0-5]\d',toi) and saves is not None and shots is not None and 0<=saves<=shots and (ga is None or ga==shots-saves)):
+                      incomplete=True; continue
+                  active.append({'id':pid,'nom':name,'arrets':saves,'tirs_recus':shots,'buts_encaisses':shots-saves,'pourcentage':round(100*saves/shots,1) if shots else None,'temps_glace':toi})
+              if active and not incomplete and sum(g['buts_encaisses'] for g in active)<=expected_against:
+                  out['gardiens']=active; out['gardiens_verifies']=True
+              else: out['erreurs'].append('statistiques des gardiens incomplètes ou incohérentes')
+              return out
+
+          def collect_mtl_v111(data):
+              diag=[]; games=[s for s in data['scores'] if mtl_match_v111(s)]
+              if not games: return diag
+              listings=[]; cache={}
+              def get(kind,gid):
+                  k=(kind,gid)
+                  if k not in cache: cache[k]=fetch(f'https://api-web.nhle.com/v1/gamecenter/{gid}/{kind}',{})
+                  return cache[k]
+              def profil(pid):
+                  k=('player',pid)
+                  if k not in cache: cache[k]=fetch(f'https://api-web.nhle.com/v1/player/{pid}/landing',{})
+                  return cache[k]
+              for sc in games:
+                  entry={'event_id':sc.get('event_id'),'statut':'non vérifié','erreurs':[]}; diag.append(entry)
+                  gid=str(sc.get('texier',{}).get('match_nhl') or (sc.get('event_id') if sc.get('source')=='NHL API' else '') or '')
+                  candidates=[gid] if re.fullmatch(r'\d{10}',gid) else []
+                  if not candidates:
+                      dt=date_heure(sc.get('debut'))
+                      for day in {dt.astimezone(NY).date(),dt.astimezone(PARIS).date()} if dt else set():
+                          try:
+                              for g in fetch('https://api-web.nhle.com/v1/score/'+str(day),{}).get('games',[]):
+                                  if mtl_identite_v111(g,sc,g.get('id')): candidates.append(str(g['id']))
+                          except Exception as e: entry['erreurs'].append('calendrier NHL : '+type(e).__name__)
+                  candidates=list(dict.fromkeys(candidates))
+                  if len(candidates)!=1:
+                      entry['erreurs'].append('identifiant du match absent ou ambigu'); continue
+                  gid=candidates[0]
+                  try: box=get('boxscore',gid)
+                  except Exception as e: entry['erreurs'].append('feuille NHL : '+type(e).__name__); continue
+                  try: landing=get('landing',gid)
+                  except Exception as e: landing={}; entry['erreurs'].append('résumé NHL : '+type(e).__name__)
+                  try: detail=mtl_details_v111(sc,box,landing,gid,profil)
+                  except (ValueError,KeyError,TypeError) as e: entry['erreurs'].append(str(e)); continue
+                  sc['montreal_v111']=detail
+                  entry.update(match_nhl=gid,statut='complet' if detail['detail_buts_verifie'] and detail['gardiens_verifies'] else 'partiel',buts_verifies=len(detail['buts']),buts_attendus=detail['buts_attendus'],gardiens=len(detail['gardiens']))
+                  entry['erreurs'].extend(detail['erreurs'])
+              return diag
+
+          def montreal_radio_v111(detail):
+              if not detail: return ''
+              def liste(xs): return ', '.join(xs[:-1])+' et '+xs[-1] if len(xs)>1 else ''.join(xs)
+              phrases=[]
+              if detail.get('detail_buts_verifie'):
+                  events=detail['buts']; order=list(dict.fromkeys(g['buteur_id'] for g in events))
+                  for pid in order:
+                      gs=[g for g in events if g['buteur_id']==pid]; name=gs[0]['buteur']; n=len(gs)
+                      def aide(g): return liste([a['nom'] for a in g['passes']])
+                      if n==1:
+                          a=aide(gs[0]); phrases.append(name+(' marque sur une passe de '+a if len(gs[0]['passes'])==1 else ' marque avec les passes de '+a if a else ' marque sans aide')+'.')
+                      else:
+                          headline=name+(' signe un doublé' if n==2 else ' réussit un triplé' if n==3 else f' inscrit {n} buts')
+                          parts=[]
+                          for i,g in enumerate(gs,1):
+                              a=aide(g); parts.append(('sur son premier but' if i==1 else 'sur son deuxième but' if i==2 else 'sur son troisième but' if i==3 else f'sur son {i}e but')+', '+('une aide de '+a if len(g['passes'])==1 else 'des aides de '+a if a else 'aucune aide'))
+                          phrases.append(headline+'. '+ '; '.join(parts)[:1].upper()+ '; '.join(parts)[1:]+'.')
+              elif detail.get('bilan_buts_verifie') and detail['buteurs']:
+                  phrases.append('Les buteurs montréalais : '+liste([r['nom']+(' pour un but' if r['buts']==1 else f" pour {r['buts']} buts") for r in detail['buteurs']])+'.')
+                  if detail['passeurs']: phrases.append('Au bilan des aides, '+liste([r['nom']+(' avec une passe' if r['passes']==1 else f" avec {r['passes']} passes") for r in detail['passeurs']])+'.')
+              for g in detail.get('gardiens',[]):
+                  n,t=g['arrets'],g['tirs_recus']; pct=g['pourcentage']; name=g['nom']
+                  p=f'Devant le filet montréalais, {name} repousse {n} tir'+('s' if n!=1 else '')+f' sur {t}'
+                  if pct is not None: p+=f", soit {str(pct).replace('.',',')} % d’arrêts"
+                  if g['buts_encaisses']==0 and len(detail['gardiens'])==1 and t>0: p+=', sans encaisser de but' # pas de blanchissage déduit lors d'une séance de tirs au but
+                  phrases.append(p+'.')
+              return ' '.join(phrases)
+
+          def filtre_mtl_complements_v111(sc,extras):
+              # Les statistiques officielles détaillées remplacent les doublons, pas les séries.
+              d=sc.get('montreal_v111') or {}; covered={normalise(r['nom']) for r in d.get('buteurs',[])+d.get('passeurs',[])+d.get('gardiens',[])}
+              out=[]; previous=''
+              for p in extras:
+                  n=normalise(p); who=next((x for x in covered if re.search(r'\b'+re.escape(x)+r'\b',n)), '')
+                  if who and re.search(r'\b(?:marque|inscrit|delivre|termine|repousse|realise|a marque|a inscrit)\b',n) and re.search(r'\b(?:buts?|passes?|arrets?|points?|tirs?)\b',n) and not re.search(r'\b(?:consecutif|serie|disette|suite|record|saison)\b',n):
+                      previous=next((r['nom'] for r in d.get('buteurs',[])+d.get('passeurs',[])+d.get('gardiens',[]) if normalise(r['nom'])==who),''); continue
+                  if previous and p.startswith('Il '): p=previous+' '+p[3:]
+                  previous=''; out.append(p)
+              return out
+
           if __name__ == '__main__':
               from google import genai
               print('IDENTITE DU PROGRAMME',json.dumps(IDENTITE_US,ensure_ascii=False),flush=True)
               if os.environ.get('GITHUB_ACTIONS')=='true' and IDENTITE_US['depot']!='guillaumesimorre09-jpg/reveil-sports-us': raise RuntimeError('Dépôt incorrect : génération US interdite')
               data=compact(collect())
               sources_secours_us(data)
+              data['diagnostic_montreal_v111']=collect_mtl_v111(data)
               actualites_secours_v9(data)
               nba_fr_v9(data)
               collect_divisions_v10(data)
@@ -3708,7 +3905,7 @@ jobs:
               hist=historique_us(data['date'])
               prepare_news_v10(data)
               Path('donnees-compactes.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
-              Path('rapport-us.txt').write_text(json.dumps({**IDENTITE_US,**{k:data[k] for k in ('date','date_resultats','fenetre_resultats','scores','classements','leaders_championnats','reactions_favoris','agenda','combats_ufc','erreurs','agenda_v9','diagnostic_v9','divisions_v10','diagnostic_divisions_v10','reactions_v11')}},ensure_ascii=False,indent=2),encoding='utf-8')
+              Path('rapport-us.txt').write_text(json.dumps({**IDENTITE_US,**{k:data[k] for k in ('date','date_resultats','fenetre_resultats','scores','classements','leaders_championnats','reactions_favoris','agenda','combats_ufc','erreurs','agenda_v9','diagnostic_v9','divisions_v10','diagnostic_divisions_v10','reactions_v11','diagnostic_montreal_v111')}},ensure_ascii=False,indent=2),encoding='utf-8')
               print('Données compactes :',Path('donnees-compactes.json').stat().st_size,'octets',flush=True)
               client=genai.Client(http_options={'api_version':'v1beta'})
               traduire_reactions(client,data.get('reactions_favoris',[]))
@@ -3719,6 +3916,10 @@ jobs:
               intro='Bonjour et bienvenue dans Le Réveil Sports US du '+data['date'][8:10]+'/'+data['date'][5:7]+'/'+data['date'][:4]+'.'+(' Les horaires des rencontres sont donnés en heure française.' if data['agenda'] else '')
               texte,audit=assembler_sections(sections,commentaires,paires,intro)
               data['controle_final_v10']=controle_final_v10(data,sections,texte)
+              details_mtl=[montreal_radio_v111(sc.get('montreal_v111')) for sc in data['scores'] if mtl_match_v111(sc)]
+              details_mtl=[grammaire_v10(p.rstrip('.')) for p in details_mtl if p]
+              if any(p not in texte for p in details_mtl): raise RuntimeError('Contrôle Montréal : détail officiel absent du journal')
+              data['controle_final_v10']['montreal_details_diffuses']=len(details_mtl)
               Path('donnees-compactes.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
               Path('controle-editorial-us.json').write_text(json.dumps({'mode':mode,'joueurs_fr':data['joueurs_fr'],'historique_30j_entrees':len(hist),'diagnostic_joueurs':PLAYER_DIAG,'diagnostic_medias':MEDIA_DIAG,'rubriques':audit,'leaders_championnats':data.get('leaders_championnats',[]),'reactions_favoris':data.get('reactions_favoris',[]),'reactions_diffusables':sum(r.get('langue')!='en' or bool(r.get('citation_fr')) for r in data.get('reactions_favoris',[])),'performances_wembanyama':[s['wembanyama'] for s in data['scores'] if s.get('wembanyama')],'performances_texier':[s['texier'] for s in data['scores'] if s.get('texier')],'mots':len(texte.split()),'ufc_methodes_manquantes':[b['combattants'] for b in data['combats_ufc'] if not b.get('methode') or b.get('methode_provisoire') or b['methode'] in ('par décision','par KO ou KO technique')],'ufc_methodes_officielles':sum(bool(b.get('source_methode_officielle')) for b in data['combats_ufc']),'controle_classements':data.get('controle_classements',[]),'classements_manquants':[c for c,(lg,_) in FAVORIS.items() if any(s['ligue']==lg for s in data['scores']+data['agenda']) and not any(r['club']==c and r.get('rang_verifie') for r in (data['divisions_v10'] if lg in ('NHL','NBA','NFL','AHL','ECHL','LHJMQ','LPHF','MLB') else data['classements']))]},ensure_ascii=False,indent=2),encoding='utf-8')
               if data['erreurs']: print('Collecte partielle :',data['erreurs'],flush=True)
@@ -3728,7 +3929,7 @@ jobs:
                   for phrase in section.get('commentaires_diffuses',[]):
                       if not any(meme_sujet_us(phrase,r['texte']) for r in hist): hist.append({'date':data['date'],'texte':phrase})
               HIST_US.write_text(json.dumps(hist+[{'type':'rangs_us_v8','date':data['date'],'valeurs':{**(RANGS_AVANT_US or {}),**RANGS_APRES_US}},agenda_memo],ensure_ascii=False,indent=2),encoding='utf-8')
-              cp=Path('controle-editorial-us.json'); control=json.loads(cp.read_text()); control.update(IDENTITE_US); control['controle_final_v10']=data['controle_final_v10']; control['agenda_v10']=data['agenda_v10']; control['divisions_v10']=data['divisions_v10']; control['reactions_secours_v10']=data['reactions_secours_v10']; control['reactions_v11']=data.get('reactions_v11',[]); control['agenda_v9']=data['agenda_v9']; control['diagnostic_v9']=DIAG_V9; control['favoris_avec_sources_non_cites']=[c for c,(lg,_) in FAVORIS.items() if lg in sections and any(a.get('club')==c for a in data['actualites']) and not any(any(re.search(r'\b'+re.escape(alias)+r'\b',normalise(p)) for alias in aliases_reaction(lg,c)) for p in sections[lg].get('commentaires_diffuses',[]) if lg in sections)]; control['classements_inchanges_non_diffuses']=RANGS_INCHANGES_US; control['historique_persistance']={'entrees_restaurées':control['historique_30j_entrees'],'entrees_sauvegardées':len(hist),'date_plus_ancienne':min((r['date'] for r in hist),default=None),'jours_couverts':len({r['date'] for r in hist}),'fichier_relu':len(historique_us(data['date']))}; cp.write_text(json.dumps(control,ensure_ascii=False,indent=2),encoding='utf-8')
+              cp=Path('controle-editorial-us.json'); control=json.loads(cp.read_text()); control.update(IDENTITE_US); control['controle_final_v10']=data['controle_final_v10']; control['agenda_v10']=data['agenda_v10']; control['divisions_v10']=data['divisions_v10']; control['reactions_secours_v10']=data['reactions_secours_v10']; control['reactions_v11']=data.get('reactions_v11',[]); control['diagnostic_montreal_v111']=data['diagnostic_montreal_v111']; control['agenda_v9']=data['agenda_v9']; control['diagnostic_v9']=DIAG_V9; control['favoris_avec_sources_non_cites']=[c for c,(lg,_) in FAVORIS.items() if lg in sections and any(a.get('club')==c for a in data['actualites']) and not any(any(re.search(r'\b'+re.escape(alias)+r'\b',normalise(p)) for alias in aliases_reaction(lg,c)) for p in sections[lg].get('commentaires_diffuses',[]) if lg in sections)]; control['classements_inchanges_non_diffuses']=RANGS_INCHANGES_US; control['historique_persistance']={'entrees_restaurées':control['historique_30j_entrees'],'entrees_sauvegardées':len(hist),'date_plus_ancienne':min((r['date'] for r in hist),default=None),'jours_couverts':len({r['date'] for r in hist}),'fichier_relu':len(historique_us(data['date']))}; cp.write_text(json.dumps(control,ensure_ascii=False,indent=2),encoding='utf-8')
               for tentative in range(3):
                   try:
                       interaction=client.interactions.create(model='gemini-3.8-flash-tts',input=[{'type':'user_input','content':[{'type':'text','text':texte,'annotations':[{'type':'speech_metadata','style':'Animateur radio sportif français, chaleureux, naturel, dynamique, enthousiaste, avec des pauses et des intonations variées, sans exagération. Prononce les noms propres et les clubs anglophones naturellement, articule les scores, évite le ton mécanique de lecture de liste.'}]}]}],response_format={'type':'audio'},generation_config={'speech_config':[{'voice':'Charon'}]})
