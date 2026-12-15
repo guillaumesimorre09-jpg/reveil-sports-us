@@ -20,7 +20,7 @@ jobs:
       contents: write
     steps:
       - name: Recuperer le depot
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
 
@@ -41,7 +41,7 @@ jobs:
           gh run view "$RUN_ID" --json createdAt --jq '.createdAt' > "$RUNNER_TEMP/podcast-v3/date.txt"
 
       - name: Installer les outils de publication
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: |
@@ -148,7 +148,7 @@ jobs:
           fi
 
       - name: Preparer la publication Pages
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: podcast-public
 
@@ -164,4 +164,4 @@ jobs:
     steps:
       - name: Publier sur GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
