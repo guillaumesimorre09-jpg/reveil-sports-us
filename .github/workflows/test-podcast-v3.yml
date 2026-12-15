@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Vérifier le dépôt US
         run: |
-          test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V10"; exit 1; }
+          test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V11"; exit 1; }
       - name: Installer Python
         uses: actions/setup-python@v6
         with:
@@ -1948,8 +1948,11 @@ jobs:
                       if texier: phrase+='. '+texier.rstrip('.')
                       for r in reactions or []:
                           if tuple(r.get('match',()))==score_key(s):
-                              quote=r.get('citation_fr') if r.get('langue')=='en' else r.get('citation')
-                              if quote: phrase+=f'. Après la rencontre, {r["source"]} rapporte la réaction de {r["intervenant"]} : « {quote} »'
+                              if r.get('indirecte') and r.get('texte_indirect'):
+                                  phrase+='. '+r['texte_indirect'].rstrip('.')
+                              else:
+                                  quote=r.get('citation_fr') if r.get('langue')=='en' else r.get('citation')
+                                  if quote: phrase+=f'. Après la rencontre, {r["source"]} rapporte la réaction de {r["intervenant"]} : « {quote} »'
                       extras=s.get('complements_v9',[])
                       if extras: phrase+='. '+' '.join(x.rstrip('.')+'.' for x in extras).rstrip('.')
                       francais=francais_radio_v9(s)
@@ -2764,7 +2767,7 @@ jobs:
               data['diagnostic_sources_sportives']=diag; ss.save(diag)
           # V9 : contrôles et sauvegarde des rendez-vous, compléments déterministes.
           import os
-          IDENTITE_US={'version_programme':'US V10','depot':os.environ.get('GITHUB_REPOSITORY','local'),'commit':os.environ.get('GITHUB_SHA','local'),'run_id':os.environ.get('GITHUB_RUN_ID','local')}
+          IDENTITE_US={'version_programme':'US V11','depot':os.environ.get('GITHUB_REPOSITORY','local'),'commit':os.environ.get('GITHUB_SHA','local'),'run_id':os.environ.get('GITHUB_RUN_ID','local')}
           RANGS_CONFERENCES_US={}
           DIAG_V9={}
           # Liste de veille : pas une affirmation de présence dans les effectifs du jour.
@@ -3077,6 +3080,11 @@ jobs:
                   # Le fournisseur peut exposer les divisions au niveau 3.
                   try: groups.update(groupes_espn_v10(fetch('https://site.api.espn.com/apis/v2/sports/'+ligues[lg]+'/standings',{'season':season,'level':3}),lg,season))
                   except Exception: pass
+              if len(groups)<len(DIV_MAP[lg]):
+                  try:
+                      other=groupes_espn_v10(fetch('https://site.api.espn.com/apis/v2/sports/'+ligues[lg]+'/standings',{'season':season,'level':1}),lg,season)
+                      for k,v in other.items(): groups.setdefault(k,v)
+                  except Exception: pass
               rows=rangs_groupes_v10(groups); selected=[r for r in rows if r['rang']==1 or r['club'] in FAVORIS]
               def check(r):
                   try:
@@ -3118,10 +3126,12 @@ jobs:
               groups={}
               for group in obj if isinstance(obj,list) else []:
                   for sec in group.get('sections',[]):
-                      label=str(sec.get('title') or sec.get('name') or sec.get('heading') or sec.get('label') or group.get('title') or group.get('name') or '')
-                      if isinstance(sec.get('title'),dict): label=''
+                      def label_text(value):
+                          if isinstance(value,dict): return next((str(value[k]) for k in ('text','value','label','name','title','en','fr') if isinstance(value.get(k),str)), '')
+                          return value if isinstance(value,str) else ''
+                      label=next((x for x in (label_text(v) for v in (sec.get('title'),sec.get('name'),sec.get('heading'),sec.get('label'),sec.get('division_name'),group.get('title'),group.get('name'),group.get('heading'))) if x),'')
                       for item in sec.get('data',[]):
-                          row=item.get('row',{}); name=row.get('team') or row.get('team_name') or row.get('name'); div=row.get('division_name') or row.get('divisionName') or row.get('division') or label
+                          row=item.get('row',{}); name=row.get('team') or row.get('team_name') or row.get('name'); div=label_text(row.get('division_name')) or label_text(row.get('divisionName')) or label_text(row.get('division')) or label
                           if lg=='LPHF': scope='classement général'
                           else:
                               div=re.sub(r'(?i)\bdivision\b','',str(div)).strip(' -:')
@@ -3190,11 +3200,10 @@ jobs:
                   d=DIV_DIAG.setdefault(lg,{}); d.setdefault('attendues',list(DIV_MAP.get(lg,{})) or (list(NHL_DIV.values()) if lg=='NHL' else ['classement général' if lg=='LPHF' else 'divisions à identifier'])); d.setdefault('leaders_verifies',[]); d['divisions_manquantes']=sorted(set(d['attendues'])-set(d['leaders_verifies'])); d['favoris_manquants']=[c for c,(l,_) in FAVORIS.items() if l==lg and not any(r['club']==c for r in rows)]
               data['divisions_v10']=rows; data['diagnostic_divisions_v10']=DIV_DIAG
 
-          # Agenda radiophonique : aujourd'hui et demain en heure française, et la nuit
-          # de demain jusqu'au bulletin de 8 h 30 (borne exclusive). Mémoire intacte.
+          # V11 : aujourd'hui et demain, strictement en heure française. Mémoire intacte.
           def agenda_diffusable_v10(f,day):
-              dt=date_heure(f.get('date')); fin=datetime.combine(datetime.fromisoformat(day).date()+timedelta(days=2),datetime.min.time(),tzinfo=PARIS)+timedelta(hours=8,minutes=30)
-              return bool(dt and now<=dt<fin)
+              dt=date_heure(f.get('date')); start=datetime.combine(datetime.fromisoformat(day).date(),datetime.min.time(),tzinfo=PARIS); fin=start+timedelta(days=2)
+              return bool(dt and max(now,start)<=dt<fin)
 
           def nom_v10(lg,name):
               if lg=='NHL' and canon_v10(name) in ('st louis blues','saint louis blues','st louis','saint louis'): return 'les Blues de Saint-Louis'
@@ -3233,10 +3242,12 @@ jobs:
 
           def prepare_news_v10(data):
               hist=historique_us(data['date']); keep=[]; dropped=[]
-              data['sources_match_v10']=[a for a in data.get('recaps_v10',[])+data['actualites'] if a.get('ligue') in ('NHL','NBA','NFL') and article_match_v10(a,[s for s in data['scores'] if s['ligue']==a.get('ligue')])]
+              data['sources_match_v10']=[a for a in data.get('recaps_v10',[])+data['actualites'] if a.get('ligue') in ('NHL','NBA','NFL') and (article_match_v10(a,[s for s in data['scores'] if s['ligue']==a.get('ligue')]) or (a.get('source')=='NHL.com' and 'deuxieme gain de suite' in canon_v10(a.get('titre',''))))]
               data['bilans_nba_secours_v10']=bilans_nba_secours_v10(data)
               for a in data['actualites']:
                   n=canon_v10(a.get('titre','')+' '+a.get('resume','')); t=canon_v10(a.get('titre',''))
+                  if any(r.get('indirecte') and r.get('source')==a.get('source') and canon_v10(r.get('titre','')) in t for r in data.get('reactions_favoris',[])):
+                      dropped.append(a['titre']); continue
                   if any(r['date']<data['date'] and (meme_sujet_us(a['titre'],r['texte']) or meme_sujet_us(n,r['texte'])) for r in hist): dropped.append(a['titre']); continue
                   if re.search(r'\b(?:head into matchup|takes on|square off|visit conference|host conference|leads .+ against|what to watch|pregame|arrivals|best trolls)\b',t) and not re.search(r'injur|bless|forfait',t): dropped.append(a['titre']); continue
                   if re.search(r'\b(?:martin (?:st|saint) louis)\b',n):
@@ -3337,6 +3348,8 @@ jobs:
                   phrases=s.get('commentaires_diffuses',[]); news=[]; attached=[]; dropped=[]
                   for p in phrases:
                       n=canon_v10(p)
+                      if doublon_performance_v11(p,s): dropped.append(p); continue
+                      if lg=='NHL' and re.search(r'martin (?:st|saint) louis',n) and any(r.get('indirecte') for r in s['reactions']): dropped.append(p); continue
                       # Les rendez-vous ne viennent que de l'agenda structuré.
                       if re.search(r'\b(?:affronter\w*|retrouvera|recevra|se deplacera|prochain affrontement|prochain rendez.vous|disputeront la finale|disputera la finale)\b',n) and not re.search(r'bless|forfait|absen|indispon',n): dropped.append(p); continue
                       if lg=='NHL' and re.search(r'martin (?:st|saint) louis',n) and (not any('Canadiens de Montréal' in (sc['domicile'],sc['exterieur']) for sc in s['scores']) or any(meme_sujet_us(p,r['texte']) and r['date']<s['date_diffusion'] for r in historique_us(s['date_diffusion']))): dropped.append(p); continue
@@ -3377,7 +3390,8 @@ jobs:
               if set(rendered)|set(missing)!=set(score_key(sc) for sc in data['scores']): raise RuntimeError('Résultat non affecté à une rubrique')
               far=[f for s in sections.values() for f in s['agenda'] if not agenda_diffusable_v10(f,data['date'])]
               ranking_missing=[lg for lg,s in sections.items() if s.get('classement_radio_v10','').strip() and ('Au classement, '+grammaire_v10(s['classement_radio_v10'])[0].lower()+grammaire_v10(s['classement_radio_v10'])[1:]) not in texte]
-              if missing or far or ranking_missing: raise RuntimeError('Contrôle US V10 : score, classement ou agenda incohérent')
+              indirect_missing=[r.get('titre') for r in data.get('reactions_favoris',[]) if r.get('indirecte') and grammaire_v10(r.get('texte_indirect','')) not in texte]
+              if missing or far or ranking_missing or indirect_missing: raise RuntimeError('Contrôle US V11 : score, classement, agenda ou réaction incohérent')
               return {'scores_attendus':len(data['scores']),'scores_non_retrouves':missing,'agenda_hors_fenetre':len(far),'blocs_classement_absents':ranking_missing,'divisions':data.get('diagnostic_divisions_v10',{}),'couverture_divisions':'partielle' if any(d.get('divisions_manquantes') or d.get('favoris_manquants') for d in data.get('diagnostic_divisions_v10',{}).values()) else 'complete pour les ligues interrogées','actualites_ecartees':data.get('actualites_ecartees_v10',[])}
 
 
@@ -3412,6 +3426,263 @@ jobs:
                       if score_key(sc) in seen: break
               data['reactions_secours_v10']=len(recovered)
 
+          # --- US V11 : corrections ciblées, sans modifier la publication ni les suivis ---
+          # Les tableaux ESPN peuvent employer UTAH (scoreboard du 15 décembre) plutôt que UTA.
+          DIV_MAP['NBA']['division Nord-Ouest'] += ' UTAH'
+
+          aliases_reaction_v10=aliases_reaction
+          def aliases_reaction(league,team):
+              out=aliases_reaction_v10(league,team)
+              if league=='NHL' and (club_id(league,team)=='Canadiens de Montréal' or canon_v10(team) in ('canadien','le canadien')):
+                  out+=['le canadien','canadien','du canadien','canadiens de montreal','montreal canadiens']
+              return list(dict.fromkeys(out))
+
+          # Le nom de la franchise reste distinct du nom de l'entraîneur.
+          FAVORIS['Canadiens de Montréal']=('NHL',FAVORIS['Canadiens de Montréal'][1]+('le canadien','canadien','les canadiens de montreal'))
+
+          MEDIAS_REACTION_V11={'tva sports','rds','rds ca','nhl com','nhl','98 5 montreal','98 5','bpm sports','radio canada','ici radio canada','la presse','le journal de montreal','journal de montreal','le devoir','sportsnet','tsn','espn','nba com','nfl com','theahl com','echl com','chl ca','thepwhl com'}
+
+          def reaction_indirecte_v11(a,sc,club):
+              source=a.get('source',''); media=canon_v10(source); dt=date_heure(a.get('date')); st=date_heure(sc.get('debut'))
+              if media not in MEDIAS_REACTION_V11 or not (dt and st and st+timedelta(hours=2)<=dt<=min(now,st+timedelta(hours=18))): return None
+              if a.get('ligue')!=sc['ligue'] or article_match_v10(a,[sc]) is None: return None
+              title=a.get('titre','').strip()
+              if title.endswith(' - '+source): title=title[:-len(source)-3].strip()
+              n=canon_v10(title)
+              if not all(any(re.search(r'\b'+re.escape(canon_v10(alias))+r'\b',n) for alias in aliases_reaction(sc['ligue'],team)) for team in (sc['domicile'],sc['exterieur'])): return None
+              if re.search(r'\b(avant|preview|archives?|retrospective|souvenir|pourrait|devrait|demain|prochain|pronostic)\b',n): return None
+              # Un titre attribué en discours indirect est une preuve de ce que le média rapporte,
+              # pas une transcription intégrale. Le propos est conservé sans guillemets.
+              if club=='Canadiens de Montréal' and re.search(r'\bmartin (?:st|saint) louis\b',n):
+                  m=re.fullmatch(r'(.{12,220}?),?\s+selon\s+Martin\s+(?:St\.?[- ]|Saint[- ])Louis[.!?]?\s*',title,re.I)
+                  if m and re.search(r'\b(?:s.est|ont|a|avaient|etait|etaient|joue|jouait|defendu|defense|victoire|defaite)\b',canon_v10(m[1])):
+                      fact=m[1].strip(' ,.!?'); fact=re.sub(r'^Le Canadien\b','le Canadien',fact,flags=re.I)
+                      if not re.search(r'\b(?:dit|selon|citation|guillemets)\b',canon_v10(fact)):
+                          # Conserve le sens exact de l'intitulé de TVA Sports.
+                          if canon_v10(fact).startswith('le canadien s est tres bien defendu'):
+                              fact=re.sub(r'^le Canadien s.est très bien défendu','son équipe s’est très bien défendue',fact,flags=re.I)
+                              text='Selon '+source+', Martin Saint-Louis, entraîneur des Canadiens de Montréal, estime que '+fact+'.'
+                          else:
+                              text='Après le match, '+source+' rapporte ce constat de Martin Saint-Louis, entraîneur des Canadiens de Montréal : '+fact[:1].upper()+fact[1:]+'.'
+                          return {'ligue':sc['ligue'],'club':club,'adversaire':sc['exterieur'] if sc['domicile']==club else sc['domicile'],'match':score_key(sc),'intervenant':'Martin Saint-Louis, entraîneur des Canadiens de Montréal','indirecte':True,'texte_indirect':text,'source':source,'url':a.get('url',''),'date':dt.isoformat(),'titre':title,'langue':'fr'}
+              # Autres favoris : rôle et nom explicitement liés au club, verbe d'attribution
+              # au passé et contenu concret dans le même titre. Pas d'attribution déduite.
+              if not re.search(r'\b(apres|victoire|defaite|match termine|au terme)\b',n): return None
+              ca=aliases_reaction(sc['ligue'],club)
+              role=r'(?:entraîneur|coach|capitaine|joueur|gardien|meneur|quarterback)'
+              pat=r'('+NAME_EN+r')\s*,\s*(?:l[’\x27])?('+role+r')\s+(?:du|des|de la|de)\s+([^,]{3,70}),\s+(?:a déclaré|a expliqué|a estimé|a indiqué)\s+que\s+(.{12,180})'
+              m=re.search(pat,title)
+              if not m or not any(canon_v10(x)==canon_v10(m[3]) for x in ca) or re.search(r'[«»"?]',m[4]): return None
+              return {'ligue':sc['ligue'],'club':club,'adversaire':sc['exterieur'] if sc['domicile']==club else sc['domicile'],'match':score_key(sc),'intervenant':m[1]+', '+m[2]+' de '+club,'indirecte':True,'texte_indirect':'Selon '+source+', '+m[0].rstrip('.')+'.','source':source,'date':dt.isoformat(),'titre':title,'url':a.get('url',''),'langue':'fr'}
+
+          def recherche_canadien_v11(sc):
+              opp=sc['exterieur'] if sc['domicile']=='Canadiens de Montréal' else sc['domicile']
+              alias=opp.split()[-1]; queries=[f'("le Canadien" OR Canadiens) "{alias}" "Martin St-Louis" (site:tvasports.ca OR site:rds.ca OR site:nhl.com) when:2d',f'("Canadien" OR Canadiens) "{alias}" (réaction OR après-match) (site:985fm.ca OR site:bpmsports.ca OR site:lapresse.ca) when:2d']
+              out=[]; diag=[]
+              for query in queries:
+                  try:
+                      response=get_retry('https://news.google.com/rss/search',params={'q':query,'hl':'fr-CA','gl':'CA','ceid':'CA:fr'},timeout=10)
+                      items=ET.fromstring(response.content).findall('./channel/item'); diag.append({'requete':query,'titres':len(items)})
+                      for i in items[:25]:
+                          try: dt=parsedate_to_datetime(i.findtext('pubDate',''))
+                          except (ValueError,TypeError): continue
+                          if not dt or not dt.tzinfo: continue
+                          a={'ligue':'NHL','club':'Canadiens de Montréal','titre':i.findtext('title',''),'source':i.findtext('source',''),'date':dt.isoformat(),'url':i.findtext('link',''),'resume':''}
+                          if reaction_indirecte_v11(a,sc,'Canadiens de Montréal') or (canon_v10(a['source']) in MEDIAS_REACTION_V11 and reaction_title(a,sc,'Canadiens de Montréal')): out.append(a)
+                  except Exception as e: diag.append({'requete':query,'erreur':type(e).__name__})
+              return out,diag
+
+          reactions_secours_v10_original=reactions_secours_v10
+          def reactions_secours_v10(data):
+              diag=[]; found=data.setdefault('reactions_favoris',[]); already={tuple(r.get('match',())) for r in found}; recovered=0
+              for sc in sorted(data['scores'],key=lambda x:not (x['ligue']=='NHL' and 'Canadiens de Montréal' in (x['domicile'],x['exterieur']))):
+                  clubs=[c for c in (sc['domicile'],sc['exterieur']) if c in FAVORIS]; key=score_key(sc)
+                  for club in clubs:
+                      if key in already: break
+                      row={'club':club,'match':key,'sources_testees':0,'recherche_secours':[]}
+                      candidates=[a for a in data['actualites'] if a.get('ligue')==sc['ligue']]
+                      row['sources_testees']=len(candidates)
+                      result=next((r for a in candidates if (r:=reaction_indirecte_v11(a,sc,club))),None)
+                      if not result and club=='Canadiens de Montréal':
+                          extra,row['recherche_secours']=recherche_canadien_v11(sc)
+                          data['actualites'].extend(extra)
+                          result=next((r for a in extra if (r:=reaction_indirecte_v11(a,sc,club) or reaction_title(a,sc,club))),None)
+                      if result:
+                          found.append(result); recovered+=1; already.add(key); row['statut']='déclaration attribuée récupérée'; row['source']=result['source']
+                      else: row['statut']='aucune déclaration indirecte vérifiée'
+                      diag.append(row)
+              reactions_secours_v10_original(data)
+              data['reactions_secours_v10']+=recovered
+              data['reactions_v11']=diag
+
+          # Récupération des statistiques NHL manquantes : un nom complet et la feuille
+          # du même match, pas une statistique d'une autre rencontre.
+          def nombre_v11(s):
+              return int(s) if str(s).isdigit() else dict(zip('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen first second third fourth fifth sixth seventh eighth ninth tenth'.split(),list(range(1,16))+list(range(1,11)))).get(str(s).lower())
+
+          complements_match_v10_original=complements_match_v10
+          def complements_match_v10(s,section):
+              out=complements_match_v10_original(s,section)
+              if s['ligue']!='NHL': return out
+              teams={s['domicile'],s['exterieur']}
+              ds=[d for d in section['details'] if len(d.get('match','').split(' at '))==2 and {nom_equipe('NHL',t) for t in d['match'].split(' at ')}==teams]
+              if len(ds)!=1 or s['a']==s['b']: return out
+              d=ds[0]; recap=d.get('resume',''); facts={}
+              for x in d.get('leaders',[]):
+                  if len(x)==3 and x[0] and x[1] in ('goals','assists','points') and str(x[2]).isdigit(): facts.setdefault(x[0],{})[x[1]]=int(x[2])
+              for name,p in facts.items():
+                  if name in ('Alexandre Texier',) or p.get('points',0)<3 or not p.get('goals') or p.get('goals',0)+p.get('assists',-99)!=p['points']: continue
+                  if not re.search(r'\b'+re.escape(name)+r'\b',recap,re.I): continue
+                  if any(canon_v10(name) in canon_v10(x) for x in s.get('complements_v9',[])): continue
+                  g,a=p['goals'],p['assists']; phrase=f'{name} marque '+('un but' if g==1 else f'{g} buts')+(' et délivre '+('une passe décisive' if a==1 else f'{a} passes décisives') if a else '')+'.'
+                  out.append(phrase)
+              # Joueur nommé et série individuelle explicitement contiguë dans le résumé.
+              for name in facts:
+                  m=re.search(re.escape(name)+r' scored in his (\w+) straight game',recap,re.I)
+                  n=nombre_v11(m[1]) if m else None
+                  if n and n>=2: out.append(f'Il trouve le filet pour le {n}e match consécutif.' if out and out[-1].startswith(name+' marque ') else f'{name} marque pour le {n}e match consécutif.')
+              loser=s['domicile'] if s['a']<s['b'] else s['exterieur']
+              winner=s['exterieur'] if loser==s['domicile'] else s['domicile']
+              for alias in aliases_reaction('NHL',loser):
+                  m=re.search(r'\b(?:snap|snaps|snapped|end|ends|ended) (?:the )?'+re.escape(canon_v10(alias))+r'(?: s)? (\w+) game winning streak\b',canon_v10(recap))
+                  n=nombre_v11(m[1]) if m else None
+                  if n and n>=2:
+                      label=nom_v10('NHL',loser); label=label[0].lower()+label[1:] if label.startswith(('Le ','La ','Les ')) else label
+                      out.append(f'La série de {n} victoires consécutives de {label} prend fin.'); break
+              if winner=='Canadiens de Montréal':
+                  for a in section.get('actualites',[])+section.get('sources_match_v10',[]):
+                      dt=date_heure(a.get('date')); st=date_heure(s.get('debut'))
+                      if a.get('source')=='NHL.com' and dt and st and st+timedelta(hours=2)<=dt<=min(now,st+timedelta(hours=12)) and re.search(r'\b(?:les canadiens|le canadien) signent? un deuxieme gain de suite\b',canon_v10(a.get('titre',''))) and sum('Canadiens de Montréal' in (q['domicile'],q['exterieur']) for q in section['scores'])==1:
+                          out.append('Montréal signe une deuxième victoire consécutive, selon la NHL.'); break
+              return list(dict.fromkeys(out))
+
+          # Classements naturels : une seule précision de méthode par ligue, pas de
+          # lecture de libellés, ni de remplacement d'une division par une conférence.
+          def division_radio_v10(rows):
+              global RANGS_AVANT_US
+              if RANGS_AVANT_US is None: RANGS_AVANT_US=etat_rangs_us()
+              out=[]; method=False; seen=set(); lg=rows[0]['ligue'] if rows else ''
+              order=list(DIV_MAP.get(lg,{})) or (list(NHL_DIV.values()) if lg=='NHL' else [])
+              scopes=sorted({r['groupe'] for r in rows},key=lambda x:(order.index(x) if x in order else len(order),x))
+              def label(r):
+                  x={'Ottawa Senators':'les Sénateurs d’Ottawa','Boston Celtics':'les Celtics de Boston','Detroit Pistons':'les Pistons de Detroit','Miami Heat':'le Heat de Miami','Jacksonville Jaguars':'les Jaguars de Jacksonville','Denver Broncos':'les Broncos de Denver','New York Giants':'les Giants de New York','Chicago Bears':'les Bears de Chicago','San Francisco 49ers':'les 49ers de San Francisco','Denver Nuggets':'les Nuggets de Denver','Oklahoma City Thunder':'le Thunder d’Oklahoma City','Minnesota Timberwolves':'les Timberwolves du Minnesota','Portland Trail Blazers':'les Trail Blazers de Portland','Utah Jazz':'le Jazz de l’Utah'}.get(r['club'],nom_v10(r['ligue'],r['club'])); return x[0].lower()+x[1:] if x.startswith(('Les ','Le ','La ')) else x
+              def plural(r): return r['club'] in PLURIEL or label(r).startswith('les ')
+              def bilan(r): return f"{r['points']} point"+('s' if r['points']!=1 else '') if r.get('points') is not None else bilan_vd(r['victoires'],r['defaites'])+(f", {r['nuls']} match"+('s nuls' if r['nuls']!=1 else ' nul') if r.get('nuls') else '')
+              def maj(x): return x[:1].upper()+x[1:]
+              for scope in scopes:
+                  rs=[r for r in rows if r['groupe']==scope and r.get('rang_verifie') and r.get('fraicheur_verifiee')]; leaders=[r for r in rs if r['rang']==1]; fav=[r for r in rs if r['club'] in FAVORIS and r['rang']!=1]; p=[]
+                  loc=('dans le classement général' if scope=='classement général' else 'dans la '+scope)
+                  if leaders:
+                      key='leaders_v10|'+lg+'|'+scope; value=[rang_valeur_us(r,True) for r in sorted(leaders,key=lambda r:r['club'])]; RANGS_APRES_US[key]=value
+                      if RANGS_AVANT_US.get(key)!=value:
+                          if len(leaders)>1: p.append(maj(' et '.join(label(r) for r in leaders))+' partagent la première place '+loc+', avec '+ ' et '.join(bilan(r) for r in leaders)+', respectivement')
+                          else:
+                              r=leaders[0]; name=label(r); pl=plural(r); i=len(out)%4
+                              p.append((maj(loc)+', '+name+(' occupent' if pl else ' occupe')+' la première place avec '+bilan(r)) if i==0 else (maj(loc)+', '+name+(' dominent' if pl else ' domine')+' le classement avec '+bilan(r)) if i==1 else (maj(name)+(' mènent' if pl else ' mène')+' '+('le classement général' if scope=='classement général' else 'la '+scope)+', avec '+bilan(r)) if i==2 else (maj(loc)+', '+name+(' sont premiers' if pl else ' est premier')+' avec '+bilan(r)))
+                      else: RANGS_INCHANGES_US.append(key)
+                  for r in fav:
+                      if rang_change_us(r):
+                          name=label(r); rank=str(r['rang'])+'e'; pl=plural(r)
+                          p.append((name if p else maj(name))+(' se situent' if pl else ' se situe')+' à la '+rank+' place'+(' à égalité' if r.get('ex_aequo') else '')+('' if p else ' '+loc)+', avec '+bilan(r))
+                  if p:
+                      method=method or any(r.get('tri')=='pourcentage de victoires' for r in rs)
+                      out.append(', tandis que '.join(p)+'.' if len(p)==2 else '. '.join(maj(x) for x in p)+'.')
+              return ('Selon le pourcentage de victoires, '+out[0][:1].lower()+out[0][1:]+' '+' '.join(out[1:]) if method and out else ' '.join(out)).strip()
+
+          # Statistiques individuelles : des verbes variés et pas de "zéro points".
+          def francais_radio_v9(s):
+              phrases=[]; units={'PTS':('point','points'),'REB':('rebond','rebonds'),'AST':('passe décisive','passes décisives'),'BLK':('contre','contres'),'STL':('interception','interceptions')}
+              for i,r in enumerate(s.get('francais_nba',[])):
+                  if r['joueur']=='Victor Wembanyama' or not r.get('joue'): continue
+                  p=r.get('stats',{}); vals=[f'{p[k]} {units[k][p[k]!=1]}' for k in units if k in p and p[k]>0]
+                  items=', '.join(vals[:-1])+(' et ' if len(vals)>1 else '')+vals[-1] if vals else ''
+                  if p.get('PTS')==0:
+                      phrase=r['joueur']+' n’a pas marqué'+(', mais a totalisé '+items if items else '')
+                  elif items: phrase=r['joueur']+(' termine avec ', ' a compilé ', ' signe ', ' totalise ')[(sum(ord(c) for c in r['joueur'])+i)%4]+items
+                  else: continue
+                  phrases.append(phrase+'.')
+              return ' '.join(phrases)
+
+          texier_radio_v10=texier_radio
+          def texier_radio(stats):
+              text=texier_radio_v10(stats)
+              return text.replace('n’a inscrit aucun point, avec 0 tirs cadrés','n’a inscrit aucun point et n’a cadré aucun tir').replace('aucun tir, en','aucun tir en')
+
+          # Rejeter les reformulations d'une performance déjà lue, même si les nombres
+          # ne sont qu'un sous-ensemble des statistiques protégées.
+          def doublon_performance_v11(phrase,s):
+              n=canon_v10(phrase)
+              if not re.search(r'\b(?:points?|buts?|rebonds?|passes?|contres?|interceptions?|tirs?|arrets?|touchdowns?|yards?|doubl[eé]|tripl[eé])\b',n): return False
+              if re.search(r'\b(?:bless\w*|forfait|contrat|transfert|suspend\w*|recrut\w*|retour|record|carriere)\b',n): return False
+              for sc in s['scores']:
+                  for line in sc.get('complements_v9',[]):
+                      name=re.split(r'\s+(?:termine|inscrit|marque|realise|a signe|a inscrit|a marque|a enregistre|a totalise)\b',canon_v10(line),maxsplit=1)[0]
+                      if 2<=len(name.split())<=4 and re.search(r'\b'+re.escape(name)+r'\b',n) and re.search(r'\d',line) and set(re.findall(r'\d+',n))<=set(re.findall(r'\d+',line)): return True
+              return False
+
+          # Collecte de secours du hockey secondaire : le tableau de division peut être
+          # mal étiqueté. Un général complet est acceptable seulement s'il est vérifié
+          # par le calendrier de saison ; toujours l'identifier comme général.
+          controle_hockey_v10_original=controle_hockey_v10
+          def controle_hockey_v10(groups,overall,games,lg,sid):
+              flat=[r for rs in groups.values() for r in rs]; names={canon_v10(r['club']):r for r in flat}; allnames={canon_v10(r['club']):r for r in overall}
+              if len(names)<{'AHL':32,'ECHL':30,'LHJMQ':18,'LPHF':12 if today.year>=2027 or (today.year==2026 and today.month>=11) else 8}.get(lg,99) or len(flat)!=len(names) or set(names)!=set(allnames) or any((r['matchs'],r['points'])!=(allnames[k]['matchs'],allnames[k]['points']) for k,r in names.items()): return []
+              ids={str(r['team_id']):k for k,r in names.items() if r.get('team_id')}; counts={k:[0,0] for k in names}; seen=set(); errors=[]
+              cutoff=min(now,datetime.combine(today,datetime.min.time(),tzinfo=PARIS)+timedelta(hours=8,minutes=30))
+              def name(g,side):
+                  tid=str(g.get(side+'ID') or g.get(side+'TeamID') or '')
+                  if tid in ids: return ids[tid]
+                  candidates=[g.get(side+'LongName'),g.get(side+'TeamName'),(str(g.get(side+'City',''))+' '+str(g.get(side+'Nickname',''))).strip(),g.get(side+'Name')]
+                  if lg=='LPHF': candidates.insert(0,nom_pwhl(g,side))
+                  matches={canon_v10(nom_equipe(lg,x)) for x in candidates if isinstance(x,str) and x.strip()}&set(names)
+                  return next(iter(matches)) if len(matches)==1 else None
+              for g in games:
+                  dt=date_heure(g.get('GameDateISO8601')); gid=str(g.get('ID') or g.get('GameID') or g.get('id') or '')
+                  if str(g.get('GameStatus'))!='4' or str(g.get('SeasonID',sid))!=str(sid) or not saison_reguliere({**g,'SeasonID':sid}): continue
+                  if not dt: errors.append('date absente'); continue
+                  if dt>=cutoff: continue
+                  if not gid: errors.append('identifiant absent'); continue
+                  if gid in seen: continue
+                  seen.add(gid); h,v=name(g,'Home'),name(g,'Visitor'); a,b=entier(g.get('HomeGoals')),entier(g.get('VisitorGoals'))
+                  if not h or not v or h==v or a is None or b is None or a==b: errors.append('équipes ou score non résolus '+gid); continue
+                  status=canon_v10(str(g.get('GameStatusStringLong',''))+' '+str(g.get('GameStatusString','')))
+                  extra=bool(re.search(r'\b(?:ot|so|overtime|shootout|prolongation|fusillade)\b',status)) or str(g.get('GameWonInOT','0'))=='1' or str(g.get('GameWonInShootout','0'))=='1'
+                  if not status and 'GameWonInOT' not in g and 'GameWonInShootout' not in g: errors.append('statut incomplet '+gid); continue
+                  for k,x,y in [(h,a,b),(v,b,a)]:
+                      counts[k][0]+=1; counts[k][1]+=((2 if extra else 3) if lg=='LPHF' else 2) if x>y else int(extra)
+              mismatches=[{'club':r['club'],'tableau':[r['matchs'],r['points']],'recompte':counts[k]} for k,r in names.items() if counts[k]!=[r['matchs'],r['points']]]
+              DIV_DIAG.setdefault('verification_hockey_v11',{})[lg]={'matchs_recomptes':len(seen),'erreurs':errors[:15],'ecarts':mismatches[:32]}
+              # Les buts de fusillade ne sont pas uniformément comptabilisés dans les
+              # tableaux. Ici on vérifie les matchs ET points de chaque équipe, pas les
+              # buts pour/contre, puisque le rang annoncé est aux points, égalités incluses.
+              if not seen or errors or mismatches or sum(x[0] for x in counts.values())!=2*len(seen): return []
+              return [dict(r,fraicheur_verifiee=True,rang_verifie=True,preuve_fraicheur='Tableau complet et points recomptés sur calendrier HockeyTech (même source, égalités aux points explicites)') for r in rangs_groupes_v10(groups,True) if r['rang']==1 or r['club'] in FAVORIS]
+
+          def divisions_hockey_v10(lg):
+              sid=SEASON_GAMES.get(lg); overall=HOCKEY_TABLES.get(lg,[])
+              if not sid or not overall: return []
+              params={'feed':'statviewfeed','view':'teams','groupTeamsBy':'league' if lg=='LPHF' else 'division','context':'overall','site_id':2,'season':sid,'special':'false','league_id':'1','division':'undefined','sort':'points'}
+              obj={}; schedule={}; err=[]
+              if lg=='LPHF':
+                  get=pwhl_fetch
+              else:
+                  code,key,tid,host=next(v for c,v in local.items() if FAVORIS[c][0]==lg)
+                  url='https://'+host+'/feed/index.php'; common={'key':key,'client_code':code,'lang':'en','fmt':'json'}
+                  get=lambda p:fetch(url,{**common,**p})
+              try: obj=get(params)
+              except Exception as e: err.append(type(e).__name__)
+              try: schedule=get({'feed':'modulekit','view':'schedule','season_id':sid})
+              except Exception as e: err.append(type(e).__name__)
+              groups=groupes_hockey_v10(obj,lg); games=schedule.get('SiteKit',{}).get('Schedule',[]) if isinstance(schedule,dict) else []
+              rows=controle_hockey_v10(groups,overall,games,lg,sid); fallback=False
+              if not rows:
+                  # En l'absence de noms de division exploitables, ne pas inventer la
+                  # composition des divisions ni présenter un rang général comme divisionnel.
+                  rows=controle_hockey_v10({'classement général':[dict(r,groupe='classement général') for r in overall]},overall,games,lg,sid); fallback=bool(rows)
+              DIV_DIAG[lg]={'attendues':sorted(groups) if groups else ['divisions à identifier' if lg!='LPHF' else 'classement général'],'tableaux_complets':list(groups),'leaders_verifies':sorted({r['groupe'] for r in rows if r['rang']==1}),'favoris_verifies':[r['club'] for r in rows if r['club'] in FAVORIS],'equipes_tableau_general':len(overall),'secours_general_verifie':fallback,'erreurs_collecte':err}
+              return rows
+
+
           if __name__ == '__main__':
               from google import genai
               print('IDENTITE DU PROGRAMME',json.dumps(IDENTITE_US,ensure_ascii=False),flush=True)
@@ -3437,7 +3708,7 @@ jobs:
               hist=historique_us(data['date'])
               prepare_news_v10(data)
               Path('donnees-compactes.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
-              Path('rapport-us.txt').write_text(json.dumps({**IDENTITE_US,**{k:data[k] for k in ('date','date_resultats','fenetre_resultats','scores','classements','leaders_championnats','reactions_favoris','agenda','combats_ufc','erreurs','agenda_v9','diagnostic_v9','divisions_v10','diagnostic_divisions_v10')}},ensure_ascii=False,indent=2),encoding='utf-8')
+              Path('rapport-us.txt').write_text(json.dumps({**IDENTITE_US,**{k:data[k] for k in ('date','date_resultats','fenetre_resultats','scores','classements','leaders_championnats','reactions_favoris','agenda','combats_ufc','erreurs','agenda_v9','diagnostic_v9','divisions_v10','diagnostic_divisions_v10','reactions_v11')}},ensure_ascii=False,indent=2),encoding='utf-8')
               print('Données compactes :',Path('donnees-compactes.json').stat().st_size,'octets',flush=True)
               client=genai.Client(http_options={'api_version':'v1beta'})
               traduire_reactions(client,data.get('reactions_favoris',[]))
@@ -3457,7 +3728,7 @@ jobs:
                   for phrase in section.get('commentaires_diffuses',[]):
                       if not any(meme_sujet_us(phrase,r['texte']) for r in hist): hist.append({'date':data['date'],'texte':phrase})
               HIST_US.write_text(json.dumps(hist+[{'type':'rangs_us_v8','date':data['date'],'valeurs':{**(RANGS_AVANT_US or {}),**RANGS_APRES_US}},agenda_memo],ensure_ascii=False,indent=2),encoding='utf-8')
-              cp=Path('controle-editorial-us.json'); control=json.loads(cp.read_text()); control.update(IDENTITE_US); control['controle_final_v10']=data['controle_final_v10']; control['agenda_v10']=data['agenda_v10']; control['divisions_v10']=data['divisions_v10']; control['reactions_secours_v10']=data['reactions_secours_v10']; control['agenda_v9']=data['agenda_v9']; control['diagnostic_v9']=DIAG_V9; control['favoris_avec_sources_non_cites']=[c for c,(lg,_) in FAVORIS.items() if lg in sections and any(a.get('club')==c for a in data['actualites']) and not any(any(re.search(r'\b'+re.escape(alias)+r'\b',normalise(p)) for alias in aliases_reaction(lg,c)) for p in sections[lg].get('commentaires_diffuses',[]) if lg in sections)]; control['classements_inchanges_non_diffuses']=RANGS_INCHANGES_US; control['historique_persistance']={'entrees_restaurées':control['historique_30j_entrees'],'entrees_sauvegardées':len(hist),'date_plus_ancienne':min((r['date'] for r in hist),default=None),'jours_couverts':len({r['date'] for r in hist}),'fichier_relu':len(historique_us(data['date']))}; cp.write_text(json.dumps(control,ensure_ascii=False,indent=2),encoding='utf-8')
+              cp=Path('controle-editorial-us.json'); control=json.loads(cp.read_text()); control.update(IDENTITE_US); control['controle_final_v10']=data['controle_final_v10']; control['agenda_v10']=data['agenda_v10']; control['divisions_v10']=data['divisions_v10']; control['reactions_secours_v10']=data['reactions_secours_v10']; control['reactions_v11']=data.get('reactions_v11',[]); control['agenda_v9']=data['agenda_v9']; control['diagnostic_v9']=DIAG_V9; control['favoris_avec_sources_non_cites']=[c for c,(lg,_) in FAVORIS.items() if lg in sections and any(a.get('club')==c for a in data['actualites']) and not any(any(re.search(r'\b'+re.escape(alias)+r'\b',normalise(p)) for alias in aliases_reaction(lg,c)) for p in sections[lg].get('commentaires_diffuses',[]) if lg in sections)]; control['classements_inchanges_non_diffuses']=RANGS_INCHANGES_US; control['historique_persistance']={'entrees_restaurées':control['historique_30j_entrees'],'entrees_sauvegardées':len(hist),'date_plus_ancienne':min((r['date'] for r in hist),default=None),'jours_couverts':len({r['date'] for r in hist}),'fichier_relu':len(historique_us(data['date']))}; cp.write_text(json.dumps(control,ensure_ascii=False,indent=2),encoding='utf-8')
               for tentative in range(3):
                   try:
                       interaction=client.interactions.create(model='gemini-3.8-flash-tts',input=[{'type':'user_input','content':[{'type':'text','text':texte,'annotations':[{'type':'speech_metadata','style':'Animateur radio sportif français, chaleureux, naturel, dynamique, enthousiaste, avec des pauses et des intonations variées, sans exagération. Prononce les noms propres et les clubs anglophones naturellement, articule les scores, évite le ton mécanique de lecture de liste.'}]}]}],response_format={'type':'audio'},generation_config={'speech_config':[{'voice':'Charon'}]})
