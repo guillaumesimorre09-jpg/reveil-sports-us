@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Vérifier le dépôt US
         run: |
-          test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V11.1"; exit 1; }
+          test "$GITHUB_REPOSITORY" = "guillaumesimorre09-jpg/reveil-sports-us" || { echo "Dépôt incorrect pour US V11.2"; exit 1; }
       - name: Installer Python
         uses: actions/setup-python@v6
         with:
@@ -2770,7 +2770,7 @@ jobs:
               data['diagnostic_sources_sportives']=diag; ss.save(diag)
           # V9 : contrôles et sauvegarde des rendez-vous, compléments déterministes.
           import os
-          IDENTITE_US={'version_programme':'US V11.1','depot':os.environ.get('GITHUB_REPOSITORY','local'),'commit':os.environ.get('GITHUB_SHA','local'),'run_id':os.environ.get('GITHUB_RUN_ID','local')}
+          IDENTITE_US={'version_programme':'US V11.2','depot':os.environ.get('GITHUB_REPOSITORY','local'),'commit':os.environ.get('GITHUB_SHA','local'),'run_id':os.environ.get('GITHUB_RUN_ID','local')}
           RANGS_CONFERENCES_US={}
           DIAG_V9={}
           # Liste de veille : pas une affirmation de présence dans les effectifs du jour.
@@ -3190,6 +3190,7 @@ jobs:
 
           def collect_divisions_v10(data):
               active={x['ligue'] for x in data['scores']+data['agenda']}; active|={x['ligue'] for x in data['classements'] if x.get('fraicheur_verifiee')}
+              H112_SCORES[:]=data['scores']; H112_BILANS.clear()
               jobs={lg:(lambda lg=lg:divisions_espn_v10(lg,data['scores'])) for lg in ('NBA','NFL','MLB') if lg in active and not(lg=='MLB' and today.month not in range(4,11))}
               if 'NHL' in active: jobs['NHL']=lambda:divisions_nhl_v10(data['scores'])
               jobs.update({lg:(lambda lg=lg:divisions_hockey_v10(lg)) for lg in ('AHL','ECHL','LHJMQ','LPHF') if lg in active})
@@ -3394,7 +3395,7 @@ jobs:
               far=[f for s in sections.values() for f in s['agenda'] if not agenda_diffusable_v10(f,data['date'])]
               ranking_missing=[lg for lg,s in sections.items() if s.get('classement_radio_v10','').strip() and ('Au classement, '+grammaire_v10(s['classement_radio_v10'])[0].lower()+grammaire_v10(s['classement_radio_v10'])[1:]) not in texte]
               indirect_missing=[r.get('titre') for r in data.get('reactions_favoris',[]) if r.get('indirecte') and grammaire_v10(r.get('texte_indirect','')) not in texte]
-              if missing or far or ranking_missing or indirect_missing: raise RuntimeError('Contrôle US V11.1 : score, classement, agenda ou réaction incohérent')
+              if missing or far or ranking_missing or indirect_missing: raise RuntimeError('Contrôle US V11.2 : score, classement, agenda ou réaction incohérent')
               return {'scores_attendus':len(data['scores']),'scores_non_retrouves':missing,'agenda_hors_fenetre':len(far),'blocs_classement_absents':ranking_missing,'divisions':data.get('diagnostic_divisions_v10',{}),'couverture_divisions':'partielle' if any(d.get('divisions_manquantes') or d.get('favoris_manquants') for d in data.get('diagnostic_divisions_v10',{}).values()) else 'complete pour les ligues interrogées','actualites_ecartees':data.get('actualites_ecartees_v10',[])}
 
 
@@ -3429,7 +3430,7 @@ jobs:
                       if score_key(sc) in seen: break
               data['reactions_secours_v10']=len(recovered)
 
-          # --- US V11.1 : corrections ciblées, sans modifier la publication ni les suivis ---
+          # --- US V11.2 : corrections ciblées, sans modifier la publication ni les suivis ---
           # Les tableaux ESPN peuvent employer UTAH (scoreboard du 15 décembre) plutôt que UTA.
           DIV_MAP['NBA']['division Nord-Ouest'] += ' UTAH'
 
@@ -3686,7 +3687,7 @@ jobs:
               return rows
 
 
-          # --- US V11.1 : compte rendu officiel détaillé des Canadiens ---
+          # --- US V11.2 : compte rendu officiel détaillé des Canadiens ---
           def mtl_match_v111(sc):
               return sc.get('ligue')=='NHL' and any(club_id('NHL',sc.get(k,''))=='Canadiens de Montréal' for k in ('domicile','exterieur'))
 
@@ -3878,6 +3879,359 @@ jobs:
                   if previous and p.startswith('Il '): p=previous+' '+p[3:]
                   previous=''; out.append(p)
               return out
+
+          # --- US V11.2 : suivi après chaque match et vérification indépendante du hockey secondaire ---
+          H112_LIGUES={'AHL':32,'ECHL':30,'LHJMQ':18,'LPHF':12}
+          H112_OFFICIEL={'AHL':'https://theahl.com/stats/standings','ECHL':'https://echl.com/standings','LHJMQ':'https://chl.ca/lhjmq/standings/','LPHF':'https://www.thepwhl.com/en/standings'}
+          H112_EP={'AHL':'ahl','ECHL':'echl','LHJMQ':'qmjhl','LPHF':'pwhl'}
+          H112_SCORES=[]
+          H112_BILANS={}
+          def h112_joue(lg,club=None):
+              club=club or next(c for c,(l,_) in FAVORIS.items() if l==lg)
+              return any(sc.get('ligue')==lg and club in (sc.get('domicile'),sc.get('exterieur')) for sc in H112_SCORES)
+
+          def h112_key(lg,n):
+              n=str(n or '').strip()
+              if lg=='LPHF' and montreal('',n): return canon_v10('Victoire de Montréal')
+              return canon_v10(nom_equipe(lg,n))
+
+          def h112_value(d,*keys):
+              for k in keys:
+                  if k in d and d[k] not in ('',None): return d[k]
+              return None
+
+          def h112_games(obj):
+              # Le flux documenté de saison est modulekit/scorebar, pas seulement Schedule.
+              # Accepter aussi les lignes du calendrier statviewfeed et les variantes JSON.
+              out=[]
+              def walk(v):
+                  if isinstance(v,list):
+                      for x in v: walk(x)
+                  elif isinstance(v,dict):
+                      if h112_value(v,'ID','GameID','game_id','id') is not None and h112_value(v,'HomeID','HomeLongName','home_team_id','home_team','home_team_name','home_team_name_full') is not None:
+                          out.append(v); return
+                      for k,x in v.items():
+                          if k in ('SiteKit','Scorebar','Schedule','schedule','games','data','sections','row','rows','items','results','scorebar'): walk(x)
+              walk(obj)
+              return out
+
+          def h112_recompte(lg,sid,overall,games):
+              names={h112_key(lg,r['club']):r for r in overall}; ids={}
+              for k,r in names.items():
+                  if r.get('team_id'): ids[str(r['team_id'])]=k
+              for club,(_,_,tid,_) in local.items():
+                  if FAVORIS[club][0]==lg and h112_key(lg,club) in names: ids[tid]=h112_key(lg,club)
+              counts={k:[0,0] for k in names}; bad=set(); seen={}; errors=[]
+              cutoff=min(now,datetime.combine(today,datetime.min.time(),tzinfo=PARIS)+timedelta(hours=8,minutes=30))
+              start=datetime(today.year if today.month>=7 else today.year-1,7,1,tzinfo=NY)
+              def side(g,home):
+                  p='Home' if home else 'Visitor'; q='home' if home else 'visiting'; a='home' if home else 'away'
+                  tid=h112_value(g,p+'ID',p+'TeamID',q+'_team_id',a+'_team_id')
+                  if tid is not None and str(tid) in ids: return ids[str(tid)]
+                  candidates=[g.get(p+'LongName'),g.get(p+'TeamName'),g.get(p+'Name'),(str(g.get(p+'City',''))+' '+str(g.get(p+'Nickname',''))).strip(),g.get(q+'_team'),g.get(a+'_team'),g.get(q+'_team_name'),g.get(a+'_team_name')]
+                  if lg=='LPHF': candidates.append(nom_pwhl(g,p))
+                  hits={h112_key(lg,x) for x in candidates if isinstance(x,str) and x.strip()}&set(names)
+                  if len(hits)==1:
+                      k=next(iter(hits))
+                      if tid is not None: ids[str(tid)]=k
+                      return k
+                  return None
+              for g in games:
+                  # Un identifiant de saison explicite est indispensable, même si le serveur ignore le filtre.
+                  gs=h112_value(g,'SeasonID','season_id','seasonId')
+                  if str(gs)!=str(sid): continue
+                  if not saison_reguliere({**g,'SeasonID':gs,'SeasonName':h112_value(g,'SeasonName','season_name') or '', 'IsPlayoffGame':str(h112_value(g,'IsPlayoffGame','is_playoff_game') or '0')}): continue
+                  num=str(h112_value(g,'GameStatus','game_status_id','status_id') or '')
+                  status=canon_v10(' '.join(str(g.get(k,'')) for k in ('GameStatusStringLong','GameStatusString','game_status','status','status_name')))
+                  if num not in ('4','5') and not re.search(r'\b(?:final|termine|finished|completed)\b',status): continue
+                  if (num and num not in ('4','5')) or re.search(r'\b(?:cancelled|canceled|postponed|annule|reporte)\b',status): continue
+                  # 5 = final non officiel : ne pas valider un résultat encore provisoire.
+                  if num=='5': continue
+                  h,v=side(g,True),side(g,False)
+                  gid=str(h112_value(g,'ID','GameID','game_id','id') or '')
+                  dt=date_heure(h112_value(g,'GameDateISO8601','game_date_iso8601','game_date_iso_8601','game_date','date'))
+                  if dt and (dt>=cutoff or dt<start): continue
+                  # Une date sans heure n'est pas assimilée à minuit : le jour doit être
+                  # strictement antérieur au jour local du cutoff (pas de match futur).
+                  if not dt:
+                      day=str(h112_value(g,'game_date','date','GameDate') or '')[:10]
+                      try:
+                          gd=datetime.fromisoformat(day).date()
+                          if not start.date()<=gd<cutoff.astimezone(NY).date():
+                              if gd>=cutoff.astimezone(NY).date(): continue
+                              raise ValueError('ancienne saison')
+                      except (ValueError,TypeError):
+                          bad.update(k for k in (h,v) if k); errors.append('date non résolue '+gid); continue
+                  a=entier(h112_value(g,'HomeGoals','home_score','home_goal_count','home_goals')); b=entier(h112_value(g,'VisitorGoals','away_score','visiting_goal_count','visiting_goals','away_goals'))
+                  flags=[h112_value(g,'GameWonInOT','game_won_in_ot'),h112_value(g,'GameWonInShootout','game_won_in_shootout')]
+                  extra=any(str(x).lower() in ('1','true','yes') for x in flags) or bool(re.search(r'\b(?:ot|so|overtime|shootout|prolongation|fusillade)\b',status))
+                  if not gid or (not h and not v) or (h is not None and h==v) or a is None or b is None or a==b or (not status and None in flags):
+                      bad.update(k for k in (h,v) if k); errors.append('match incomplet '+gid); continue
+                  value=(h,v,a,b,extra)
+                  if gid in seen:
+                      if seen[gid]!=value: bad.update(k for k in (h,v,*seen[gid][:2]) if k); errors.append('doublon contradictoire '+gid)
+                      continue
+                  seen[gid]=value
+                  for k,x,y in ((h,a,b),(v,b,a)):
+                      if k not in counts: continue
+                      counts[k][0]+=1
+                      counts[k][1]+=((2 if extra else 3) if lg=='LPHF' else 2) if x>y else int(extra)
+              # Contrôler que les résultats déjà collectés pour l'édition figurent bien dans le recomptage.
+              for sc in H112_SCORES:
+                  if sc.get('ligue')!=lg: continue
+                  h,v=h112_key(lg,sc['domicile']),h112_key(lg,sc['exterieur'])
+                  ref=seen.get(str(sc.get('event_id','')))
+                  if not ref or ref[2:4]!=(sc['a'],sc['b']):
+                      bad.update(k for k in (h,v) if k in names); errors.append('résultat de la nuit non rapproché '+str(sc.get('event_id','')))
+                  else:
+                      for k,actual in zip((h,v),ref[:2]):
+                          if k in names and k!=actual: bad.add(k)
+              verified={k for k,r in names.items() if k not in bad and counts[k][0]>0 and counts[k]==[r['matchs'],r['points']]}
+              return verified,{'matchs_recomptes':len(seen),'erreurs':errors[:25],'equipes_verifiees':len(verified),'contradictions':[k for k,r in names.items() if k in bad or counts[k][0]>r['matchs'] or (counts[k][0]==r['matchs'] and counts[k][1]!=r['points']) or counts[k][1]>r['points']],'ecarts':[{'club':r['club'],'tableau':[r['matchs'],r['points']],'recompte':counts[k]} for k,r in names.items() if k not in verified]}
+
+          def h112_scope(label,lg,kind=None):
+              n=canon_v10(label)
+              if n in ('overall','league','general','classement general','league standings','all teams'): return 'classement général'
+              names={'atlantic':'Atlantique','atlantique':'Atlantique','north':'Nord','nord':'Nord','south':'Sud','sud':'Sud','central':'Centrale','centrale':'Centrale','pacific':'Pacifique','pacifique':'Pacifique','mountain':'Mountain','east':'Est','eastern':'Est','est':'Est','west':'Ouest','western':'Ouest','ouest':'Ouest','maritimes':'Maritimes','maritime':'Maritimes','metropolitan':'Métropolitaine'}
+              explicit='conférence' if re.search(r'\bconference\b',n) else 'division' if re.search(r'\bdivision\b',n) else kind
+              n=re.sub(r'\b(?:division|conference|standings|classement)\b','',n).strip()
+              if n not in names or not explicit: return None
+              return explicit+' '+names[n]
+
+          def h112_label(x):
+              if isinstance(x,str): return x
+              if isinstance(x,dict):
+                  return next((h112_label(x[k]) for k in ('text','value','label','name','title','en','fr') if k in x and h112_label(x[k])),'')
+              return ''
+
+          def h112_groups(obj,lg,kind):
+              out={}
+              def walk(v,label=''):
+                  if isinstance(v,list):
+                      for x in v: walk(x,label)
+                  elif isinstance(v,dict):
+                      label=next((x for x in (h112_label(v.get(k)) for k in ('title','name','heading','label','division_name','conference_name','section_title','group_name','groupName')) if h112_scope(x,lg,kind)),label)
+                      row=v.get('row')
+                      if isinstance(row,dict):
+                          name=h112_value(row,'team','team_name','name')
+                          if not isinstance(name,str): return
+                          div=h112_label(h112_value(row,'division_name','divisionName','division'))
+                          conf=h112_label(h112_value(row,'conference_name','conferenceName','conference'))
+                          scope=h112_scope(div,lg,'division') if kind=='division' and div else h112_scope(conf,lg,'conférence') if kind=='conférence' and conf else h112_scope(label,lg,kind)
+                          # Ne jamais traiter les conférences LHJMQ comme des divisions.
+                          if lg=='LHJMQ' and scope in ('division Est','division Ouest'): return
+                          gp,pts=entier(row.get('games_played')),entier(row.get('points'))
+                          if scope and gp is not None and pts is not None and pts<=(3 if lg=='LPHF' else 2)*gp:
+                              club=nom_equipe(lg,name)
+                              if lg=='LPHF' and montreal(row.get('team_code'),name): club='Victoire de Montréal'
+                              out.setdefault(scope,[]).append(dict(ligue=lg,club=club,groupe=scope,matchs=gp,points=pts,team_id=str(row.get('team_id') or ''),source='HockeyTech'))
+                      for k in ('sections','data','rows'):
+                          if k in v: walk(v[k],label)
+              walk(obj)
+              return out
+
+          def h112_complete(groups,overall,lg):
+              names={h112_key(lg,r['club']):r for r in overall}
+              flat=[r for rs in groups.values() for r in rs]; keys=[h112_key(lg,r['club']) for r in flat]
+              expected=H112_LIGUES[lg] if lg!='LPHF' or today.year>=2027 or (today.year==2026 and today.month>=11) else 8
+              if len(names)!=expected or len(keys)!=len(set(keys)) or set(keys)!=set(names): return {}
+              if any((r['matchs'],r['points'])!=(names[k]['matchs'],names[k]['points']) for k,r in zip(keys,flat)): return {}
+              return {g:[{**names[h112_key(lg,r['club'])],**r} for r in rs] for g,rs in groups.items() if len(rs)>=2}
+
+          def h112_html_groups(html,lg,overall):
+              # Source de secours : reconnaître les en-têtes (GP/PTS/TP), jamais la position
+              # présumée d'une colonne. Ne garder que la saison affichée dans le titre.
+              soup=BeautifulSoup(html,'html.parser')
+              year=today.year if today.month>=7 else today.year-1
+              headings=' '.join(t.get_text(' ',strip=True) for t in soup.select('title,h1,h2,caption')[:18])
+              if not re.search(rf'\b{year}\s*[-–—/]\s*(?:{year+1}|{str(year+1)[-2:]})\b',headings): return {}
+              names={h112_key(lg,r['club']):r for r in overall}; groups={}
+              for tab in soup.select('table'):
+                  heading=tab.find_previous(['h2','h3','h4']); caption=tab.find('caption')
+                  label=' '.join(x.get_text(' ',strip=True) for x in (heading,caption) if x)
+                  if re.search(r'playoffs?|postseason|preseason|series eliminatoires',normalise(label)): continue
+                  scope=h112_scope(label,lg,'conférence' if lg=='LHJMQ' else 'division' if lg in ('AHL','ECHL') else None)
+                  header=None; rows=[]
+                  for tr in tab.select('tr'):
+                      cells=tr.find_all(['td','th'],recursive=False)
+                      if not cells: continue
+                      vals=[c.get_text(' ',strip=True) for c in cells]; norm=[canon_v10(v) for v in vals]
+                      if len([v for v in vals if v])==1:
+                          sub=h112_scope(next(v for v in vals if v),lg,'conférence' if lg=='LHJMQ' else 'division' if lg in ('AHL','ECHL') else None)
+                          if sub: scope=sub
+                          continue
+                      if any(v in ('team','equipe','club') or v.startswith('team ') for v in norm):
+                          def col(aliases): return next((i for i,v in enumerate(norm) if v in aliases or any(v.startswith(x+' ') for x in aliases)),None)
+                          candidate=(col(('team','equipe','club')),col(('gp','mj','games played','matchs joues')),col(('pts','tp','points','total points')))
+                          if None not in candidate: header=candidate; continue
+                      if header is None or max(header)>=len(vals): continue
+                      ti,gi,pi=header; gp,pts=entier(vals[gi]),entier(vals[pi])
+                      if gp is None or pts is None: continue
+                      team=vals[ti]; links=[a.get_text(' ',strip=True) for a in cells[ti].select('a')]
+                      hits={h112_key(lg,n) for n in [team]+links}&set(names)
+                      if len(hits)!=1: continue
+                      k=next(iter(hits)); rows.append((scope,{**names[k],'matchs':gp,'points':pts,'source':'tableau web concordant'}))
+                  # Une table sans étiquette n'est générale que si elle couvre toute la ligue.
+                  for sc,r in rows:
+                      groups.setdefault(sc or 'classement général',[]).append({**r,'groupe':sc or 'classement général'})
+              return h112_complete(groups,overall,lg)
+
+          def h112_getters(lg):
+              if lg=='LPHF':
+                  for key in ('446521baf8c38984','694cfeed58c932ee'):
+                      yield lambda p,key=key:fetch('https://lscluster.hockeytech.com/feed/index.php',{'key':key,'client_code':'pwhl','lang':'en','fmt':'json',**p})
+              else:
+                  code,key,tid,host=next(v for c,v in local.items() if FAVORIS[c][0]==lg)
+                  yield lambda p:fetch('https://'+host+'/feed/index.php',{'key':key,'client_code':code,'lang':'en','fmt':'json',**p})
+
+          def divisions_hockey_v10(lg):
+              fav=next(c for c,(l,_) in FAVORIS.items() if l==lg)
+              sid=SEASON_GAMES.get(lg); overall=HOCKEY_TABLES.get(lg,[])
+              diag={'tentatives':[],'attendues':[],'tableaux_complets':[],'leaders_verifies':[],'favoris_verifies':[]}
+              DIV_DIAG[lg]=diag
+              def ask(get,params):
+                  try:
+                      obj=get(params); diag['tentatives'].append({'vue':params['view'],'groupe':params.get('groupTeamsBy'),'ok':bool(obj)}); return obj
+                  except Exception as e:
+                      diag['tentatives'].append({'vue':params['view'],'erreur':type(e).__name__}); return {}
+              getters=list(h112_getters(lg))
+              params={'feed':'statviewfeed','view':'teams','groupTeamsBy':'league','context':'overall','site_id':2,'special':'false','league_id':1,'division':'undefined','sort':'points'}
+              if not sid or not overall:
+                  for get in getters:
+                      recent=h112_games(ask(get,{'feed':'modulekit','view':'scorebar','numberofdaysback':7,'numberofdaysahead':7,'limit':500}))
+                      ref=saison_proche(recent)
+                      if ref: sid=str(ref['SeasonID'])
+                      if sid:
+                          overall=hockey_rows(ask(get,{**params,'season':sid}),lg)
+                          if overall: break
+              if not sid or not overall:
+                  diag['statut']='saison ou tableau actuel non récupéré'; return []
+              expected=H112_LIGUES[lg] if lg!='LPHF' or today.year>=2027 or (today.year==2026 and today.month>=11) else 8
+              diag.update(saison=str(sid),equipes_tableau_general=len(overall))
+              if len(overall)!=expected or len({h112_key(lg,r['club']) for r in overall})!=expected:
+                  diag['statut']='tableau général incomplet'; return []
+              allkey={h112_key(lg,r['club']) for r in overall}
+              allgroups={'classement général':[dict(r,groupe='classement général') for r in overall]}
+              candidates=[]; crossed=set(); games=[]; verified=set(); recompute={}
+              for get in getters:
+                  # Le paramètre limit est essentiel : le flux scorebar sert aussi au calendrier complet.
+                  for q in ({'feed':'modulekit','view':'scorebar','season_id':sid,'league_id':1,'numberofdaysback':10000,'numberofdaysahead':10000,'limit':10000},
+                            {'feed':'modulekit','view':'scorebar','season_id':sid,'numberofdaysback':240,'numberofdaysahead':7,'limit':10000},
+                            {'feed':'statviewfeed','view':'schedule','season':sid,'season_id':sid,'team':-1,'month':-1,'location':'homeaway','site_id':0,'league_id':1,'conference_id':-1,'division_id':-1},
+                            {'feed':'modulekit','view':'schedule','season_id':sid}):
+                      batch=h112_games(ask(get,q))
+                      if batch: games.extend(batch)
+                      verified,recompute=h112_recompte(lg,sid,overall,games)
+                      if verified==allkey: break
+                  if lg in H112_LIGUES:
+                      for key,kind in (('conference','conférence'),('division','division')) if lg in ('LHJMQ','LPHF') else (('division','division'),('conference','conférence')):
+                          group=h112_complete(h112_groups(ask(get,{**params,'season':sid,'groupTeamsBy':key}),lg,kind),overall,lg)
+                          if group and set(group)!={'classement général'}: candidates.append(group)
+                          if candidates: break
+                  if verified==allkey: break
+              diag['verification_calendrier_v112']=recompute
+              diag['tableaux_complets']=[g for c in candidates for g in c]+['classement général']
+              valid_fav=h112_key(lg,fav) in verified
+              if valid_fav:
+                  H112_BILANS[lg]=next(dict(r,fraicheur_verifiee=True,preuve_fraicheur='matchs et points recomptés') for r in overall if h112_key(lg,r['club'])==h112_key(lg,fav))
+              # Les tableaux web offrent aussi la composition des divisions/conférences si
+              # HockeyTech ne donne pas les intitulés. Ces pages ne valent pas preuve de fraîcheur seules.
+              if not candidates or verified!=allkey:
+                  for url in (H112_OFFICIEL[lg],'https://www.eliteprospects.com/league/'+H112_EP[lg]+'/standings'):
+                      try:
+                          page=get_retry(url,timeout=12,headers={'User-Agent':'Mozilla/5.0 (compatible; ReveilSportsUS/1.0)'})
+                          groups=h112_html_groups(page.text,lg,overall)
+                          diag['tentatives'].append({'page':url,'tableaux_concordants':list(groups)})
+                          if groups:
+                              for scope,rs in groups.items():
+                                  if 'eliteprospects.com' in url: crossed.add((scope,frozenset(h112_key(lg,r['club']) for r in rs)))
+                              for rs in groups.values():
+                                  for r in rs: r['source']=url+' et HockeyTech'
+                              candidates.append(groups)
+                              if verified==allkey or 'eliteprospects.com' in url: break
+                      except Exception as e: diag['tentatives'].append({'page':url,'erreur':type(e).__name__})
+              # Vérification PAR GROUPE : un écart ailleurs dans la ligue ne bloque pas
+              # les groupes cohérents. Le général exige la couverture de toute la ligue.
+              selected=[]; emitted=set()
+              candidates.sort(key=lambda c:(0 if any(g.startswith('division ') for g in c) else 1))
+              candidates.append(allgroups)
+              for groups in candidates:
+                  for scope,rs in groups.items():
+                      keys={h112_key(lg,r['club']) for r in rs}
+                      if scope in emitted: continue
+                      full=keys<=verified
+                      # Un tableau externe complet et concordant peut confirmer l'ordre du groupe
+                      # quand le club lui-même est recompté, sans ignorer une contradiction connue.
+                      cross=(scope,frozenset(keys)) in crossed and not keys.intersection(recompute.get('contradictions',[]))
+                      if not full and not cross: continue
+                      if scope=='classement général' and emitted: continue
+                      # Conférence de secours seulement si aucun groupe plus précis pour ces clubs.
+                      if scope.startswith('conférence ') and any(r['club'] in {x['club'] for x in selected if x['groupe'].startswith('division ')} for r in rs): continue
+                      emitted.add(scope)
+                      ranked=rangs_groupes_v10({scope:rs},True)
+                      leader_ok=all(h112_key(lg,r['club']) in verified for r in ranked if r['rang']==1)
+                      selected.extend(dict(r,fraicheur_verifiee=True,rang_verifie=True,preuve_fraicheur='Tableau complet du groupe et matchs/points recomptés ; classement aux points' if full else 'Deux tableaux concordants et bilan du club recompté ; classement aux points') for r in ranked if h112_key(lg,r['club']) in verified and ((r['rang']==1 and leader_ok) or (r['club']==fav and r['rang']!=1)))
+              # Un club peut conserver un bilan vérifié, même quand son rang ne l'est pas.
+              if not any(r['club']==fav for r in selected) and valid_fav and verified==allkey:
+                  selected.extend(dict(r,fraicheur_verifiee=True,rang_verifie=True,preuve_fraicheur='Général complet et points recomptés') for r in rangs_groupes_v10(allgroups,True) if r['club']==fav)
+              diag.update(attendues=sorted({g for c in candidates[:-1] for g in c} or {'classement général'}),leaders_verifies=sorted({r['groupe'] for r in selected if r['rang']==1}),favoris_verifies=[fav] if any(r['club']==fav for r in selected) else [],bilan_favori_verifie=valid_fav,secours_general_verifie=any(r['groupe']=='classement général' for r in selected))
+              return selected
+
+          division_radio_v112_base=division_radio_v10
+          def division_radio_v10(rows):
+              if not rows or rows[0]['ligue'] not in H112_LIGUES: return division_radio_v112_base(rows)
+              global RANGS_AVANT_US
+              if RANGS_AVANT_US is None: RANGS_AVANT_US=etat_rangs_us()
+              lg=rows[0]['ligue']; out=[]; fav_done=set()
+              def bilan(r): return f"{r['points']} point"+('s' if r['points']!=1 else '')+f" en {r['matchs']} match"+('s' if r['matchs']!=1 else '')
+              for scope in sorted({r['groupe'] for r in rows},key=lambda x:(x=='classement général',x.startswith('conférence '),x)):
+                  rs=[r for r in rows if r['groupe']==scope and r.get('rang_verifie') and r.get('fraicheur_verifiee')]
+                  loc='au classement général' if scope=='classement général' else 'dans la '+scope
+                  leaders=[r for r in rs if r['rang']==1]
+                  if leaders:
+                      key='leaders_v10|'+lg+'|'+scope; value=[rang_valeur_us(r,True) for r in sorted(leaders,key=lambda r:r['club'])]; RANGS_APRES_US[key]=value
+                      if any(r['club'] in FAVORIS and not h112_joue(lg,r['club']) for r in leaders):
+                          pass  # ne pas relire le classement d’un favori qui n’a pas joué, ni désigner un seul co-leader
+                      elif RANGS_AVANT_US.get(key)!=value or any(r['club'] in FAVORIS for r in leaders):
+                          if len(leaders)>1:
+                              labels=[NOMS.get(r['club'],r['club'])+' ('+bilan(r)+')' for r in leaders]
+                              out.append('À égalité de points '+loc+', '+' et '.join(labels)+' partagent la première place.')
+                          else:
+                              r=leaders[0]; label=NOMS.get(r['club'],r['club'])
+                              out.append((label+(' occupent' if r['club'] in PLURIEL else ' occupe')+' la première place '+loc+', avec '+bilan(r)+'.') if r['club'] in FAVORIS else ('La première place '+loc+' revient à '+label+', avec '+bilan(r)+'.'))
+                          fav_done.update(r['club'] for r in leaders if r['club'] in FAVORIS)
+                      else: RANGS_INCHANGES_US.append(key)
+                  for r in rs:
+                      if r['club'] not in FAVORIS: continue
+                      if not h112_joue(lg,r['club']): continue
+                      rang_change_us(r)  # persister, mais diffuser même un rang inchangé après un match
+                      k=rang_cle_us(r)
+                      while k in RANGS_INCHANGES_US: RANGS_INCHANGES_US.remove(k)
+                      if r['club'] in fav_done: continue
+                      label=NOMS[r['club']]
+                      out.append(label+(' se situent' if r['club'] in PLURIEL else ' se situe')+' à la '+str(r['rang'])+'e place'+(' à égalité de points' if r.get('ex_aequo') else ' aux points')+' '+loc+', avec '+bilan(r)+'.')
+                      fav_done.add(r['club'])
+              return ' '.join(out)
+
+          sections_us_v112_base=sections_us
+          def sections_us(data):
+              H112_SCORES[:]=data['scores']
+              sections=sections_us_v112_base(data)
+              for lg in H112_LIGUES:
+                  if lg not in sections: continue
+                  s=sections[lg]
+                  fav=next(c for c,(l,_) in FAVORIS.items() if l==lg)
+                  if not h112_joue(lg,fav): continue
+                  if any(r['club']==fav and r.get('rang_verifie') and r.get('fraicheur_verifiee') for r in data.get('divisions_v10',[])): continue
+                  r=H112_BILANS.get(lg)
+                  if r:
+                      phrase=NOMS[fav]+(' totalisent ' if fav in PLURIEL else ' totalise ')+str(r['points'])+(' point' if r['points']==1 else ' points')+' en '+str(r['matchs'])+(' match' if r['matchs']==1 else ' matchs')+' ; la position exacte reste à confirmer.'
+                  else:
+                      phrase='La position '+('des ' if fav in PLURIEL else 'de la ' if lg=='LPHF' else 'du ')+NOMS[fav].split(' ',1)[1]+' reste à confirmer.'
+                  s['classement_radio_v10']=' '.join(x for x in (s.get('classement_radio_v10','').strip(),phrase) if x)
+                  s['favoris_radio']=' '.join((s['classement_radio_v10'],s['joueurs_radio_v10'],s['agenda_radio_v10']))
+              return sections
+
 
           if __name__ == '__main__':
               from google import genai
