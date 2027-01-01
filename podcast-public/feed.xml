@@ -5,7 +5,7 @@
     <link>https://guillaumesimorre09-jpg.github.io/reveil-sports-us/</link>
     <description>Journal sportif quotidien en français : NHL, NFL, NBA, MLB, Canadiens de Montréal, Buffalo Bills, Cincinnati Bengals, San Antonio Spurs, Remparts de Québec, Lions de Trois-Rivières et Rocket de Laval. Narration par une voix de synthèse.</description>
     <language>fr-fr</language>
-    <lastBuildDate>Thu, 31 Dec 2026 07:39:51 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 01 Jan 2027 07:35:19 GMT</lastBuildDate>
     <atom:link href="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/feed.xml" rel="self" type="application/rss+xml" />
     <itunes:author>Le Réveil Sports US</itunes:author>
     <itunes:explicit>false</itunes:explicit>
@@ -17,6 +17,15 @@
       <title>Le Réveil Sports US</title>
       <link>https://guillaumesimorre09-jpg.github.io/reveil-sports-us/</link>
     </image>
+    <item>
+      <title>Le Réveil Sports US — 01/01/2027</title>
+      <description>Le journal des sports nord-américains du jour.</description>
+      <pubDate>Fri, 01 Jan 2027 07:31:04 +0000</pubDate>
+      <guid isPermaLink="false">reveil-sports-us-2027-01-01</guid>
+      <enclosure url="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/episodes/2027-01-01.mp3" length="3719564" type="audio/mpeg" />
+      <itunes:duration>310</itunes:duration>
+      <itunes:explicit>false</itunes:explicit>
+    </item>
     <item>
       <title>Le Réveil Sports US — 31/12/2026</title>
       <description>Le journal des sports nord-américains du jour.</description>
@@ -276,15 +285,6 @@
       <guid isPermaLink="false">reveil-sports-us-2026-12-03</guid>
       <enclosure url="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/episodes/2026-12-03.mp3" length="1810988" type="audio/mpeg" />
       <itunes:duration>151</itunes:duration>
-      <itunes:explicit>false</itunes:explicit>
-    </item>
-    <item>
-      <title>Le Réveil Sports US — 02/12/2026</title>
-      <description>Le journal des sports nord-américains du jour.</description>
-      <pubDate>Wed, 02 Dec 2026 21:56:20 +0000</pubDate>
-      <guid isPermaLink="false">reveil-sports-us-2026-12-02</guid>
-      <enclosure url="https://guillaumesimorre09-jpg.github.io/reveil-sports-us/episodes/2026-12-02.mp3" length="1771820" type="audio/mpeg" />
-      <itunes:duration>148</itunes:duration>
       <itunes:explicit>false</itunes:explicit>
     </item>
   </channel>
